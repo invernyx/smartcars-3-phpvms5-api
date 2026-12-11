@@ -223,6 +223,48 @@ if [ "$(pf_pirep "$pirep" aircraft)" != 3 ]; then
 fi
 clear_config
 
+check "passengers sent on a charter flight are filed as the PIREP's load"
+pf_age_pireps
+sql "INSERT INTO phpvms_schedules (id, code, flightnum, depicao, arricao, route, route_details, aircraft, flightlevel, distance, deptime, arrtime, flighttime, daysofweek, price, flighttype, notes, enabled) VALUES (51, 'VMS', '900', 'KJFK', 'KPHL', '', '', '1', '12000', 82, '07:00', '07:55', 0.55, '0123456', 120, 'H', '', 1)"
+bid=$(pf_book 1 51)
+request POST flights/complete "$(pf_complete_body "$bid" '{"passengers": 42}')" "$session" "$SC4_AGENT"
+expect_status 200
+pirep=$(printf '%s' "$BODY" | jq -r .pirepID)
+if [ "$(pf_pirep "$pirep" '`load`')" != 42 ]; then
+    fail "the load is $(pf_pirep "$pirep" '`load`'), expected 42"
+fi
+
+check "a value its column cannot hold is stored as NULL and the rest of the row is kept"
+pf_age_pireps
+bid=$(pf_book 1 1)
+long_network=$(printf 'N%.0s' $(seq 1 33))
+out_of_range=$(jq -nc --arg network "$long_network" '{score: 70, cruiseLevel: 1e12, blockFuel: 1e39, zfw: 120000, blockTime: 1e12, passengers: 1e12, cargo: 1e39, blockOffTime: "0999-01-01T00:00:00Z", blockOnTime: "2026-12-01T11:00:00Z", network: $network, simVersion: "MSFS 🚀", distanceFlown: 100000}')
+request POST flights/complete "$(pf_complete_body "$bid" "$out_of_range")" "$session" "$SC4_AGENT"
+expect_status 200
+pirep=$(printf '%s' "$BODY" | jq -r .pirepID)
+row=$(sql "SELECT score, IFNULL(cruiseLevel, 'NULL'), IFNULL(blockFuel, 'NULL'), zfw, IFNULL(blockOffTime, 'NULL'), blockOnTime, IFNULL(blockTime, 'NULL'), IFNULL(passengers, 'NULL'), IFNULL(cargo, 'NULL'), IFNULL(network, 'NULL'), IFNULL(simVersion, 'NULL') FROM smartCARS3_PirepData WHERE pirepID = $pirep")
+expected=$(printf '70\tNULL\tNULL\t120000\tNULL\t2026-12-01 11:00:00\tNULL\tNULL\tNULL\tNULL\tNULL')
+if [ "$row" != "$expected" ]; then
+    fail "the module row is '$row', expected '$expected'"
+fi
+
+check "a load or distance phpVMS's columns cannot hold counts as not sent"
+load=$(pf_pirep "$pirep" '`load`')
+if [ "$load" -lt 1 ] || [ "$load" -gt 162 ]; then
+    fail "the load is $load, expected phpVMS's load factor of aircraft 1"
+fi
+if [ "$(pf_pirep "$pirep" distance)" != 162 ]; then
+    fail "the distance is $(pf_pirep "$pirep" distance), expected phpVMS's 162"
+fi
+pf_age_pireps
+bid=$(pf_book 1 7)
+request POST flights/complete "$(pf_complete_body "$bid" '{"aircraft": 3, "cargo": 1e12}')" "$session" "$SC3_AGENT"
+expect_status 200
+pirep=$(printf '%s' "$BODY" | jq -r .pirepID)
+if [ "$(pf_pirep "$pirep" '`load`')" != 5000 ]; then
+    fail "the load is $(pf_pirep "$pirep" '`load`'), expected remainingLoad 5000"
+fi
+
 check "a module row that cannot be written does not fail the filing"
 pf_age_pireps
 bid=$(pf_book 1 2)

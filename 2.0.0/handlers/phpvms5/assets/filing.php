@@ -99,6 +99,10 @@ define('FILED_NETWORK_MAX_LENGTH', 32);
 define('FILED_SIM_VERSION_MAX_LENGTH', 64);
 define('FILED_MINUTES_PER_HOUR', 60);
 define('UTC_TIME_PATTERN', '/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/');
+define('MYSQL_INT_MAX', 2147483647);
+define('MYSQL_SMALLINT_MAX', 32767);
+define('MYSQL_FLOAT_MAX', 3.402823466E+38);
+define('MYSQL_DATETIME_MIN_YEAR', 1000);
 
 function finiteNumber($value)
 {
@@ -117,7 +121,25 @@ function positiveNumber($value)
 function wholeCount($value)
 {
     $number = finiteNumber($value);
-    return $number !== null && $number >= 0 && floor($number) === $number ? intval($number) : null;
+    return $number !== null && $number >= 0 && $number <= MYSQL_INT_MAX && floor($number) === $number ? intval($number) : null;
+}
+
+function inputValue(array $input, $name)
+{
+    return isset($input[$name]) ? $input[$name] : null;
+}
+
+function roundedInt($number, $max = MYSQL_INT_MAX)
+{
+    if ($number === null)
+        return null;
+    $rounded = round($number);
+    return $rounded <= $max ? intval($rounded) : null;
+}
+
+function storableFloat($number)
+{
+    return $number !== null && abs($number) <= MYSQL_FLOAT_MAX ? $number : null;
 }
 
 function utcTime($value)
@@ -127,27 +149,31 @@ function utcTime($value)
     try {
         $time = new DateTime($value, new DateTimeZone('UTC'));
     } catch (Exception $e) {
-        error_log('smartCARS: ignoring the unreadable time ' . $value . ': ' . $e->getMessage());
+        error_log('smartCARS: ignoring the unreadable time ' . json_encode($value) . ': ' . $e->getMessage());
         return null;
     }
-    return $time->setTimezone(new DateTimeZone('UTC'));
+    $time->setTimezone(new DateTimeZone('UTC'));
+    return intval($time->format('Y')) >= MYSQL_DATETIME_MIN_YEAR ? $time : null;
 }
 
-function shortText($value, $maxLength)
+function storableText($value, $maxLength)
 {
     if (!is_string($value) || trim($value) === '')
         return null;
-    return substr(trim($value), 0, $maxLength);
+    $text = trim($value);
+    // The module's connection is utf8 (3 bytes at most): invalid UTF-8 or a 4-byte character would fail the insert.
+    if (preg_match('/^[\x{0}-\x{FFFF}]*$/u', $text) !== 1)
+        return null;
+    return preg_match_all('/./us', $text) <= $maxLength ? $text : null;
 }
 
 function filedFlightValues(array $input)
 {
-    $score = finiteNumber(isset($input['score']) ? $input['score'] : null);
-    $cruiseLevel = positiveNumber(isset($input['cruiseLevel']) ? $input['cruiseLevel'] : null);
-    $blockTime = positiveNumber(isset($input['blockTime']) ? $input['blockTime'] : null);
-    $cargo = finiteNumber(isset($input['cargo']) ? $input['cargo'] : null);
-    $blockOff = utcTime(isset($input['blockOffTime']) ? $input['blockOffTime'] : null);
-    $blockOn = utcTime(isset($input['blockOnTime']) ? $input['blockOnTime'] : null);
+    $score = finiteNumber(inputValue($input, 'score'));
+    $blockTime = positiveNumber(inputValue($input, 'blockTime'));
+    $cargo = finiteNumber(inputValue($input, 'cargo'));
+    $blockOff = utcTime(inputValue($input, 'blockOffTime'));
+    $blockOn = utcTime(inputValue($input, 'blockOnTime'));
     if ($blockOff !== null && $blockOn !== null && $blockOff > $blockOn) {
         error_log('smartCARS: the filed block off time is after the block on time, both are ignored');
         $blockOff = null;
@@ -155,16 +181,16 @@ function filedFlightValues(array $input)
     }
     return array(
         'score' => $score !== null && $score >= 0 && $score <= FILED_SCORE_MAX ? intval(round($score)) : null,
-        'cruiseLevel' => $cruiseLevel === null ? null : intval(round($cruiseLevel)),
-        'blockFuel' => positiveNumber(isset($input['blockFuel']) ? $input['blockFuel'] : null),
-        'zfw' => positiveNumber(isset($input['zfw']) ? $input['zfw'] : null),
+        'cruiseLevel' => roundedInt(positiveNumber(inputValue($input, 'cruiseLevel'))),
+        'blockFuel' => storableFloat(positiveNumber(inputValue($input, 'blockFuel'))),
+        'zfw' => storableFloat(positiveNumber(inputValue($input, 'zfw'))),
         'blockOffTime' => $blockOff === null ? null : $blockOff->format('Y-m-d H:i:s'),
         'blockOnTime' => $blockOn === null ? null : $blockOn->format('Y-m-d H:i:s'),
-        'blockTime' => $blockTime === null ? null : intval(round($blockTime * FILED_MINUTES_PER_HOUR)),
-        'passengers' => wholeCount(isset($input['passengers']) ? $input['passengers'] : null),
-        'cargo' => $cargo !== null && $cargo >= 0 ? $cargo : null,
-        'network' => shortText(isset($input['network']) ? $input['network'] : null, FILED_NETWORK_MAX_LENGTH),
-        'simVersion' => shortText(isset($input['simVersion']) ? $input['simVersion'] : null, FILED_SIM_VERSION_MAX_LENGTH),
+        'blockTime' => roundedInt($blockTime === null ? null : $blockTime * FILED_MINUTES_PER_HOUR),
+        'passengers' => wholeCount(inputValue($input, 'passengers')),
+        'cargo' => $cargo !== null && $cargo >= 0 ? storableFloat($cargo) : null,
+        'network' => storableText(inputValue($input, 'network'), FILED_NETWORK_MAX_LENGTH),
+        'simVersion' => storableText(inputValue($input, 'simVersion'), FILED_SIM_VERSION_MAX_LENGTH),
     );
 }
 
@@ -180,16 +206,15 @@ function recordFiledFlightValues(Database $database, $pilotId, $pirepId, array $
 
 function filedLoad(array $input, $flightType, $userAgent)
 {
-    $flightType = strtoupper((string) $flightType);
-    if ($flightType === 'C') {
-        $cargo = finiteNumber(isset($input['cargo']) ? $input['cargo'] : null);
-        if ($cargo !== null && $cargo >= 0)
-            return intval(round(lbsToCargo($cargo)));
+    // A load phpVMS's int column cannot hold counts as not sent, so it never fails phpVMS's insert.
+    if (strtoupper((string) $flightType) === 'C') {
+        $cargo = finiteNumber(inputValue($input, 'cargo'));
+        $load = $cargo !== null && $cargo >= 0 ? roundedInt(lbsToCargo($cargo)) : null;
     } else {
-        $passengers = wholeCount(isset($input['passengers']) ? $input['passengers'] : null);
-        if ($passengers !== null)
-            return $passengers;
+        $load = wholeCount(inputValue($input, 'passengers'));
     }
+    if ($load !== null)
+        return $load;
     // smartCARS 4's remainingLoad is a payload weight in lbs; an empty load makes phpVMS use its load factor.
     if (isSmartCarsFourOrLater($userAgent))
         return '';
@@ -198,9 +223,10 @@ function filedLoad(array $input, $flightType, $userAgent)
 
 function filedDistance(array $input)
 {
-    $distanceFlown = positiveNumber(isset($input['distanceFlown']) ? $input['distanceFlown'] : null);
-    // An empty distance makes phpVMS compute the airport-to-airport distance.
-    return $distanceFlown === null ? '' : intval(round(nmToVaDistance($distanceFlown)));
+    $distanceFlown = positiveNumber(inputValue($input, 'distanceFlown'));
+    $distance = $distanceFlown === null ? null : roundedInt(nmToVaDistance($distanceFlown), MYSQL_SMALLINT_MAX);
+    // An empty distance makes phpVMS compute the airport-to-airport distance; its column is a smallint.
+    return $distance === null ? '' : $distance;
 }
 
 function aircraftRefusal(Database $database, $aircraftId, $pilotRankLevel)
