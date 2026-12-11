@@ -17,6 +17,7 @@ expect_header X-SmartCARS-Capability "flight-destinations, destination-routes"
 check "OPTIONS flights/search/arrivals answers the arrival-search capability"
 request OPTIONS flights/search/arrivals
 expect_status 200
+expect_empty_body
 expect_header X-SmartCARS-Capability arrival-search
 
 check "OPTIONS on a route without a capability sends no capability header"
@@ -32,6 +33,7 @@ expect_status 400
 expect_json .code invalid_request
 
 check "A module request moves a version 3 install to version 4 with the filed-flight table"
+session=$(login 1 password)
 sql 'DROP TABLE IF EXISTS smartCARS3_PirepData'
 sql 'UPDATE smartCARS3_Schema SET version = 3'
 request GET data/news "" "$session"

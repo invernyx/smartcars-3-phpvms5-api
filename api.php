@@ -167,7 +167,7 @@ if (count($requestURL) > 0) {
         error(404, 'The handler provided could not be found');
     }
     $apiVersion = $defaultVersion;
-    if (isset($_GET['v']) && is_string($_GET['v']) && preg_match('/^\d+\.\d+\.\d+$/', $_GET['v']) && file_exists($_GET['v'] . '/handlers/' . $handler . '/environment.php') && file_exists($_GET['v'] . '/handlers/' . $handler . '/assets/module.php')) {
+    if (isset($_GET['v']) && is_string($_GET['v']) && preg_match('/^\d+\.\d+\.\d+$/', $_GET['v']) && file_exists($_GET['v'] . '/handlers/' . $handler . '/environment.php') && file_exists($_GET['v'] . '/handlers/' . $handler . '/assets/module.php') && file_exists($_GET['v'] . '/handlers/' . $handler . '/assets/capabilities.php')) {
         $apiVersion = $_GET['v'];
     }
     $handlerFolder = $apiVersion . '/handlers/' . $handler;
