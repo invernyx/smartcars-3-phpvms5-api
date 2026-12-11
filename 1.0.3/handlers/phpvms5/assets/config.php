@@ -1,0 +1,22 @@
+<?php
+function moduleConfig()
+{
+    static $config = null;
+    if ($config !== null) {
+        return $config;
+    }
+    $root = dirname(__DIR__, 4);
+    $sitePath = $root . '/smartcars-config.php';
+    $samplePath = $root . '/smartcars-config.sample.php';
+    $sample = file_exists($samplePath) ? include $samplePath : array();
+    if (!is_array($sample)) {
+        $sample = array();
+    }
+    // A read-only module folder (or a failed copy) is not an error: the sample's values apply.
+    if (!file_exists($sitePath) && file_exists($samplePath) && is_writable($root)) {
+        @copy($samplePath, $sitePath);
+    }
+    $site = file_exists($sitePath) ? include $sitePath : array();
+    $config = array_replace_recursive($sample, is_array($site) ? $site : array());
+    return $config;
+}
