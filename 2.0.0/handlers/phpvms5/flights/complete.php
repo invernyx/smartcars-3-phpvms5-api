@@ -10,9 +10,12 @@ require_once(__DIR__ . '/../assets/filing.php');
 require_once('../core/common/NavData.class.php');
 require_once('../core/common/ACARSData.class.php');
 
-$bidID = intval($_POST['bidID']);
+define('PIREP_SOURCE_MAX_LENGTH', 25);
 
-$pirepID = withBidLock($database, $bidID, function () use ($database, $pilotID, $bidID) {
+$bidID = intval($_POST['bidID']);
+$userAgent = isset($_SERVER['HTTP_USER_AGENT']) ? $_SERVER['HTTP_USER_AGENT'] : null;
+
+$pirepID = withBidLock($database, $bidID, function () use ($database, $pilot, $pilotID, $bidID, $userAgent) {
     $bids = $database->fetch('SELECT routeid FROM ' . dbPrefix . 'bids WHERE bidid=? AND pilotid=?', array($bidID, $pilotID));
     if ($bids === null)
         error(500, 'The flight could not be checked');
@@ -22,7 +25,7 @@ $pirepID = withBidLock($database, $bidID, function () use ($database, $pilotID, 
             return $filedPirepID;
         refuse(404, 'There is no ongoing flight', 'no_active_flight');
     }
-    $route = $database->fetch('SELECT code, flightnum, depicao, arricao, notes FROM ' . dbPrefix . 'schedules WHERE id=?', array($bids[0]['routeid']));
+    $route = $database->fetch('SELECT code, flightnum, depicao, arricao, aircraft, flighttype, notes FROM ' . dbPrefix . 'schedules WHERE id=?', array($bids[0]['routeid']));
     if ($route === null)
         error(500, 'The flight could not be checked');
     if ($route === array())
@@ -45,16 +48,19 @@ $pirepID = withBidLock($database, $bidID, function () use ($database, $pilotID, 
         'depicao' => $route['depicao'],
         'arricao' => $route['arricao'],
         'route' => implode(' ', $_POST['route']),
-        'aircraft' => $_POST['aircraft'],
+        'aircraft' => filedAircraftId($database, $bidID, $_POST['aircraft'], $route['aircraft'], $pilot['ranklevel']),
         'flighttime' => sprintf('%01d:%02d', floor($_POST['flightTime']), round($_POST['flightTime'] * 60) % 60),
         'landingrate' => round($_POST['landingRate']),
         'submitdate' => date('Y-m-d H:i:s'),
         'fuelused' => $_POST['fuelUsed'],
-        'source' => 'smartCARS 3',
-        'load' => $_POST['remainingLoad'],
+        'source' => clientName($userAgent, PIREP_SOURCE_MAX_LENGTH),
+        'load' => filedLoad($_POST, $route['flighttype'], $userAgent),
+        'distance' => filedDistance($_POST),
         'log' => implode('*', explode("\n", $flightLog)),
         'comment' => isset($_POST['comments']) && is_string($_POST['comments']) ? $_POST['comments'] : ''
     );
+
+    $filedValues = filedFlightValues($_POST);
 
     // FilePIREP removes some bid of the pilot with the same code and flight number, not necessarily this one.
     $otherBids = otherBidsOnFlight($database, $pilotID, $bidID, $route['code'], $route['flightnum']);
@@ -73,6 +79,9 @@ $pirepID = withBidLock($database, $bidID, function () use ($database, $pilotID, 
         $pirepID = intval($earlier[0]['pirepid']);
     }
     recordFiledFlight($database, $pilotID, $bidID, $pirepID);
+    // A duplicate answers the earlier PIREP, which keeps the values it was filed with.
+    if (PIREPData::$pirepid !== null)
+        recordFiledFlightValues($database, $pilotID, $pirepID, $filedValues);
     runModuleStatement($database, 'DELETE FROM ' . dbPrefix . 'bids WHERE bidid=? AND pilotid=?', array($bidID, $pilotID));
     runModuleStatement($database, 'UPDATE ' . dbPrefix . 'schedules SET bidid=0 WHERE id=? AND bidid=?', array($bids[0]['routeid'], $bidID));
     restoreRemovedBids($database, $otherBids, $route['code'], $route['flightnum'], $pirepID);
@@ -93,4 +102,8 @@ $pirepID = withBidLock($database, $bidID, function () use ($database, $pilotID, 
     return $pirepID;
 });
 
-echo (json_encode(array('pirepID' => $pirepID)));
+$answer = array('pirepID' => $pirepID);
+$status = filedStatus($database, $pirepID);
+if ($status !== null)
+    $answer['status'] = $status;
+echo (json_encode($answer));
