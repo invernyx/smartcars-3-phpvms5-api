@@ -100,9 +100,11 @@ define('FILED_SIM_VERSION_MAX_LENGTH', 64);
 define('FILED_MINUTES_PER_HOUR', 60);
 define('UTC_TIME_PATTERN', '/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/');
 define('MYSQL_INT_MAX', 2147483647);
+define('MYSQL_INT_MIN', -2147483648);
 define('MYSQL_SMALLINT_MAX', 32767);
 define('MYSQL_FLOAT_MAX', 3.402823466E+38);
 define('MYSQL_DATETIME_MIN_YEAR', 1000);
+define('MYSQL_DATETIME_MAX_YEAR', 9999);
 
 function finiteNumber($value)
 {
@@ -153,7 +155,8 @@ function utcTime($value)
         return null;
     }
     $time->setTimezone(new DateTimeZone('UTC'));
-    return intval($time->format('Y')) >= MYSQL_DATETIME_MIN_YEAR ? $time : null;
+    $year = intval($time->format('Y'));
+    return $year >= MYSQL_DATETIME_MIN_YEAR && $year <= MYSQL_DATETIME_MAX_YEAR ? $time : null;
 }
 
 function storableText($value, $maxLength)
@@ -161,10 +164,10 @@ function storableText($value, $maxLength)
     if (!is_string($value) || trim($value) === '')
         return null;
     $text = trim($value);
-    // The module's connection is utf8 (3 bytes at most): invalid UTF-8 or a 4-byte character would fail the insert.
-    if (preg_match('/^[\x{0}-\x{FFFF}]*$/u', $text) !== 1)
+    // phpVMS 5 databases are often latin1, and the module's tables take the database's charset.
+    if (preg_match('/^[\x20-\x7E]*$/', $text) !== 1)
         return null;
-    return preg_match_all('/./us', $text) <= $maxLength ? $text : null;
+    return strlen($text) <= $maxLength ? $text : null;
 }
 
 function filedFlightValues(array $input)
@@ -218,7 +221,10 @@ function filedLoad(array $input, $flightType, $userAgent)
     // smartCARS 4's remainingLoad is a payload weight in lbs; an empty load makes phpVMS use its load factor.
     if (isSmartCarsFourOrLater($userAgent))
         return '';
-    return $input['remainingLoad'];
+    $remainingLoad = finiteNumber(inputValue($input, 'remainingLoad'));
+    if ($remainingLoad === null || round($remainingLoad) < MYSQL_INT_MIN || round($remainingLoad) > MYSQL_INT_MAX)
+        return '';
+    return intval(round($remainingLoad));
 }
 
 function filedDistance(array $input)

@@ -265,6 +265,29 @@ if [ "$(pf_pirep "$pirep" '`load`')" != 5000 ]; then
     fail "the load is $(pf_pirep "$pirep" '`load`'), expected remainingLoad 5000"
 fi
 
+check "a block time past year 9999 in UTC and text that is not printable ASCII are stored as NULL"
+pf_age_pireps
+bid=$(pf_book 1 2)
+request POST flights/complete "$(pf_complete_body "$bid" '{"score": 55, "blockOffTime": "2026-12-01T10:00:00Z", "blockOnTime": "9999-12-31T23:00:00-05:00", "network": "\u00dcnet", "simVersion": "MSFS\t2024"}')" "$session" "$SC4_AGENT"
+expect_status 200
+pirep=$(printf '%s' "$BODY" | jq -r .pirepID)
+row=$(sql "SELECT score, blockOffTime, IFNULL(blockOnTime, 'NULL'), IFNULL(network, 'NULL'), IFNULL(simVersion, 'NULL') FROM smartCARS3_PirepData WHERE pirepID = $pirep")
+expected=$(printf '55\t2026-12-01 10:00:00\tNULL\tNULL\tNULL')
+if [ "$row" != "$expected" ]; then
+    fail "the module row is '$row', expected '$expected'"
+fi
+
+check "a smartCARS 3 remainingLoad phpVMS's load column cannot hold counts as not sent"
+pf_age_pireps
+bid=$(pf_book 1 1)
+request POST flights/complete "$(pf_complete_body "$bid" '{"remainingLoad": 1e12}')" "$session" "$SC3_AGENT"
+expect_status 200
+pirep=$(printf '%s' "$BODY" | jq -r .pirepID)
+load=$(pf_pirep "$pirep" '`load`')
+if [ "$load" -lt 1 ] || [ "$load" -gt 162 ]; then
+    fail "the load is $load, expected phpVMS's load factor of aircraft 1"
+fi
+
 check "a module row that cannot be written does not fail the filing"
 pf_age_pireps
 bid=$(pf_book 1 2)
