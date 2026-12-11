@@ -60,10 +60,10 @@ This URL will be the "Script URL" option in smartCARS 3 Central when managing yo
 
 ## Upgrading
 1. Copy the new release over the module folder: `api.php`, `.htaccess`, `smartcars-config.sample.php` and the new version folder.
-2. Delete the old version folder (`1.0.2` when upgrading to 1.0.3). The module answers with the newest version folder it ships; an old folder left behind is dead code on the server.
-3. Charter prices: they now live in `smartcars-config.php` (see Installation, Step 2), not in `charter.php`. If you changed `$pricePerPassenger` or `$pricePerPound` in the old version folder's `flights/charter.php`, copy those values into `smartcars-config.php` before you delete the old folder.
+2. Charter prices: they now live in `smartcars-config.php` (see Installation, Step 2), not in `charter.php`. If you changed `$pricePerPassenger` or `$pricePerPound` in the old version folder's `flights/charter.php`, copy those values into `smartcars-config.php` now, before the next step.
+3. Delete the old version folder (`1.0.2` when upgrading to 1.0.3). The module answers with version 1.0.3; an old folder left behind is dead code on the server.
 4. nginx only: add the `deny` blocks of Installation, Step 3.
-5. Open the handler URL (Installation, Step 4). The first request updates the module's tables. If the database user cannot create or alter tables, the module answers `500` "The smartCARS tables could not be created or updated" and writes the cause to PHP's error log.
+5. Open the handler URL (Installation, Step 4) to confirm the version. The module's tables are updated on the first smartCARS request after the upgrade (a sign-in, for example), not by the handler URL. If the database user cannot create or alter tables, that request answers `500` "The smartCARS tables could not be created or updated" and the cause is written to PHP's error log.
 
 ## Changelog
 
@@ -77,7 +77,7 @@ Version 1.0.3 fixes security issues in the session handling and the bookings, ma
 - Delete the old `1.0.2` folder after copying the new files. See "Upgrading".
 - The charter prices moved from `flights/charter.php` to `smartcars-config.php`, a copy of `smartcars-config.sample.php` the module makes on first use and that upgrades never overwrite. Copy prices you changed in the old `charter.php` into it. If the module folder is read-only, the sample's prices (10 per passenger, 0.10 per pound) apply until you create `smartcars-config.php` by hand.
 - nginx users deny the version folders and `smartcars-config.php` too (Installation, Step 3); on Apache the module's `.htaccess` does it.
-- The module updates its tables on the first request. Sessions from 1.0.2 keep working until they expire, so pilots stay signed in.
+- The module updates its tables on the first smartCARS request after the upgrade. Sessions from 1.0.2 keep working until they expire, so pilots stay signed in.
 
 **Security**
 
@@ -113,8 +113,9 @@ The refusals below that name a code answer `{ "message": "...", "code": "..." }`
 
 - Pilot state, on `pilot/login`, `pilot/resume` and every authenticated route: `409` `pilot_pending` "This pilot account is waiting for approval", `403` `pilot_rejected` "This pilot account was rejected", `403` `pilot_suspended` "This pilot account is suspended". `pilot/login` checks it after the password, so a wrong password answers `401` whatever the state; it replaces 1.0.2's `409` "The pilot has not been confirmed with this airline yet". Inactive pilots (`retired` 1 in the default config) are now refused everywhere.
 - `pilot/login`: `429` `too_many_attempts` "Too many sign-in attempts, try again in a minute".
-- `pilot/verify`: every failure is an empty `401` (a missing, malformed, unknown or expired session, or a pilot refused for their state), where 1.0.2 answered `400` or `401` with a message.
+- `pilot/verify`: every session or pilot failure is an empty `401` (a missing, malformed, unknown or expired session, or a pilot refused for their state), where 1.0.2 answered `400` or `401` with a message.
 - Sessions: `401` "The session provided is not valid" on authenticated routes, and "The session given was not valid" on `pilot/resume`, also for an expired session and one ended by a password change.
+- `pilot/resume`: a session whose header or payload cannot be decoded (was `400` "The session provided was not in valid JWT format"), one with another `alg` or `typ` or without `sub` or `exp` (was `401` "The session given was not signed by this website") and one whose pilot no longer exists (was `500`) all answer `401` "The session given was not valid". A session that is not three dot-separated parts still answers `400`.
 - `flights/book`: `404` `invalid_request` "A flight with this ID could not be found" (also for a disabled schedule); `400` `invalid_request` "Aircraft N not found"; `409` `booking_limit` "You already have a booking" (`DISABLE_BIDS_ON_BID`); `409` `flight_already_booked` "You have already booked this flight", or "A different pilot has already booked this flight" only while `DISABLE_SCHED_ON_BID` is on.
 - `flights/rebook`: `404` `booking_not_found` "Booking not found"; `400` `invalid_request` "Aircraft N not found".
 - `flights/start`: `404` `booking_not_found` "Booking not found".
@@ -125,3 +126,4 @@ The refusals below that name a code answer `{ "message": "...", "code": "..." }`
 - `flights/cancel`: `409` `flight_already_filed` "This flight has already been filed" for a flight already filed (was `404`); `404` `no_active_flight` "There is no ongoing flight"; `409` `flight_busy`.
 - `flights/update`: an empty `200` that changes nothing for a flight already filed (was `404`); `404` `no_active_flight` "There is no ongoing flight" (was "There is flight with the specified bid ID").
 - A path that is not a module route: `404` "The handler provided could not be found".
+- A database error on the session, sign-in, booking and filing routes answers `500` with a message (for example "The bookings could not be read", "The flight could not be checked", "The sign-in attempts could not be read"), where 1.0.2 carried on as if nothing was found or stopped with a PHP error.

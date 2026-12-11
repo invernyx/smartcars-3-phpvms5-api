@@ -236,8 +236,14 @@
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "type": "object",
-                                    "$ref": "#/components/schemas/Error"
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Refusal"
+                                        },
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        }
+                                    ]
                                 }
                             }
                         }
@@ -366,8 +372,14 @@
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "type": "object",
-                                    "$ref": "#/components/schemas/Error"
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Refusal"
+                                        },
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        }
+                                    ]
                                 }
                             }
                         }
@@ -1409,7 +1421,7 @@
                         }
                     },
                     "401": {
-                        "description": "401 - Invalid session: missing, unknown, expired, or ended by a password change",
+                        "description": "401 - The session is unknown, malformed, expired, or ended by a password change (a missing session is 400)",
                         "content": {
                             "application/json": {
                                 "schema": {
