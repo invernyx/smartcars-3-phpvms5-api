@@ -83,7 +83,7 @@ foreach($results as $index=>$result)
     $ft = (string)$result['flightTime'];
     $ft = str_replace(':', '.', trim($ft));
     // if no decimal add ".00"
-    if (!str_contains($ft, '.')) {
+    if (strpos($ft, '.') === false) {
         $ft .= '.00';
     }
     // Split

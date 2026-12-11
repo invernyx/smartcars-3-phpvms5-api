@@ -3,4 +3,6 @@
 ftp-sync.json
 test.py
 .idea/
-.DS_Store
+.DS_Storesmartcars-config.php
+dev/.phpvms/
+dist/

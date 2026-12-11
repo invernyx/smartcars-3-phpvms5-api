@@ -1,6 +1,6 @@
 <?php
-// smartCARS 1.0.2 API
-// This file must be processable by both PHP 5 and PHP 7
+// smartCARS 1.0.3 API
+// Requires PHP 7.0 or later
 
 header('Content-type: application/json');
 if (!function_exists("http_response_code")) {
@@ -153,7 +153,7 @@ function assertData($source, $data)
 }
 
 if (count($requestURL) > 0) {
-    $defaultVersion = '1.0.2';
+    $defaultVersion = '1.0.3';
     $apiVersion = $defaultVersion;
     if (isset($_GET['v']) && $_GET['v'] !== null) {
         $apiVersion = $_GET['v'];

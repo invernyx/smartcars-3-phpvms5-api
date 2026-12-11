@@ -1,0 +1,54 @@
+name: smartcars-phpvms5-dev
+
+services:
+  db:
+    image: mysql:5.7
+    platform: linux/amd64
+    command: ["--sql-mode=", "--character-set-server=utf8"]
+    environment:
+      MYSQL_ROOT_PASSWORD: root
+      MYSQL_DATABASE: phpvms
+      MYSQL_USER: phpvms
+      MYSQL_PASSWORD: phpvms
+    volumes:
+      - ./.phpvms/site/install/sql/install.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+      - ./.phpvms/site/install/fixtures/install.sql:/docker-entrypoint-initdb.d/02-fixtures.sql:ro
+      - ./seed.sql:/docker-entrypoint-initdb.d/03-seed.sql:ro
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-proot", "--silent"]
+      interval: 2s
+      timeout: 5s
+      retries: 90
+
+  web:
+    build:
+      context: .
+      args:
+        PHP_VERSION: ${PHP_VERSION:-7.0}
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "${WEB_PORT:-8085}:80"
+    volumes:
+      - ./.phpvms/site:/var/www/html
+      - ..:/var/www/html/smartcars:ro
+      - ./.phpvms/overrides:/var/www/overrides:ro
+
+  checks:
+    build:
+      context: .
+      dockerfile_inline: |
+        FROM alpine:3.20
+        RUN apk add --no-cache bash curl jq mysql-client
+    profiles: ["checks"]
+    depends_on:
+      web:
+        condition: service_started
+    entrypoint: ["bash", "/checks/run.sh"]
+    environment:
+      MODULE_URL: http://web/smartcars/api/phpvms5
+    volumes:
+      - ./checks:/checks:ro
+      - ./seed.sql:/seed.sql:ro
+      - ./.phpvms/overrides:/overrides

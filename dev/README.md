@@ -1,0 +1,68 @@
+# Dev site and checks
+
+A local phpVMS 5.5.2 site (DavidJClark/phpvms_5.5.x at `91eaf197`) with this module mounted, and HTTP checks that run against it. Needs Docker with Compose v2, `curl` and `zip` on the host.
+
+## Start the site
+
+```sh
+dev/setup.sh
+```
+
+It downloads phpVMS into `dev/.phpvms/site/` (gitignored) on the first run, writes its `core/local.config.php` and starts the `db` (MySQL 5.7) and `web` (Apache with PHP) containers. The database is created from phpVMS's `install/sql/install.sql`, its install fixtures and `dev/seed.sql` when the `db` container is first created.
+
+- phpVMS: `http://localhost:8085/` (`WEB_PORT` changes the port)
+- the module: `http://localhost:8085/smartcars/api/phpvms5/`
+
+PHP 7.0 is the default, since it is the oldest version the module supports. Another version: `PHP_VERSION=8.2 dev/setup.sh`.
+
+Stop it with `docker compose -f dev/docker-compose.yml down` (add `-v` to drop the database, which is recreated on the next start).
+
+## Run the checks
+
+```sh
+dev/check.sh            # every area
+dev/check.sh basics     # one or more areas
+```
+
+`check.sh` runs `php -l` on `api.php` and every PHP file of the version folder in the `web` container, then the checks in the `checks` container. It exits non-zero if either fails. Each area is `dev/checks/<area>.sh`; the fixtures are reloaded and the config overrides cleared before each one.
+
+## Seed data
+
+`dev/seed.sql` holds the ids the checks use: airline `VMS`, airports `KJFK` and `KBOS`, aircraft 1 (enabled) and 2 (disabled), schedules 1 (`VMS100` KJFK-KBOS), 2 (`VMS200`) and 3 (`VMS300`, disabled), PIREP 1 (pilot 1) and these pilots, all with the password `password`:
+
+| id  | state                    |
+| --- | ------------------------ |
+| 1   | active                   |
+| 2   | pending (`confirmed 0`)  |
+| 3   | rejected (`confirmed 2`) |
+| 4   | inactive (`retired 1`)   |
+| 5   | banned (`retired 2`)     |
+| 6   | on leave (`retired 3`)   |
+| 7   | active (a second pilot)  |
+
+## Writing checks
+
+An area file is sourced by `dev/checks/run.sh` with `dev/checks/lib.sh` loaded:
+
+```sh
+check "GET pireps/search answers the pilot's PIREPs"
+session=$(login 1 password)
+request GET pireps/search "" "$session"
+expect_status 200
+expect_json 'length' 1
+```
+
+- `check "name"` starts a check; it passes unless an `expect_*` in it fails.
+- `request METHOD PATH [JSON_BODY] [SESSION]` sets `$STATUS` and `$BODY`; `PATH` is relative to the module URL and may carry a `?` query.
+- `expect_status N`, `expect_json JQ_FILTER EXPECTED` (compares `jq -r` output), `expect_empty_body`, `fail "message"`.
+- `login USERNAME PASSWORD` prints the session.
+- `sql "QUERY"` prints the rows tab-separated; `reset_fixtures` reloads `seed.sql`.
+- `set_config NAME PHP_VALUE` sets a phpVMS config value (`set_config DISABLE_BIDS_ON_BID true`), applied after phpVMS's own defaults; `clear_config` removes every override.
+
+## Release archive
+
+```sh
+dev/build-release.sh 1.0.3
+```
+
+Writes `dist/smartcars-phpvms5-api-1.0.3.zip` with `api.php`, `.htaccess`, `smartcars-config.sample.php` when present, `LICENSE`, `README.md` and the version folder. It refuses when another version folder exists.
