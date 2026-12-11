@@ -3,7 +3,7 @@
 // Schema
 // ---------------------------------------------------------------------------
 
-define('MODULE_SCHEMA_VERSION', 3);
+define('MODULE_SCHEMA_VERSION', 4);
 
 function runModuleStatement(Database $database, $statement, $parameters = array())
 {
@@ -73,6 +73,7 @@ function migrateModuleSchema(Database $database)
         'smartCARS3_BidAircraft' => 'bidID int(11) NOT NULL, aircraftID int(11) NOT NULL, PRIMARY KEY(bidID)',
         'smartCARS3_LoginAttempts' => 'pilotID INT PRIMARY KEY, windowStart INT NOT NULL, failures INT NOT NULL',
         'smartCARS3_FiledFlights' => 'pilotID INT NOT NULL, bidID INT NOT NULL, pirepID INT NOT NULL, filedAt INT NOT NULL, PRIMARY KEY (pilotID, bidID)',
+        'smartCARS3_PirepData' => 'pirepID INT NOT NULL PRIMARY KEY, pilotID INT NOT NULL, score TINYINT UNSIGNED NULL, cruiseLevel INT NULL, blockFuel FLOAT NULL, zfw FLOAT NULL, blockOffTime DATETIME NULL, blockOnTime DATETIME NULL, blockTime INT NULL, passengers INT NULL, cargo FLOAT NULL, network VARCHAR(32) NULL, simVersion VARCHAR(64) NULL, filedAt INT NOT NULL',
     );
     foreach ($tables as $table => $definition) {
         if (!runModuleStatement($database, 'CREATE TABLE IF NOT EXISTS ' . $table . ' (' . $definition . ')'))

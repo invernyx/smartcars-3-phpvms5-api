@@ -20,3 +20,10 @@ function moduleConfig()
     $config = array_replace_recursive($sample, is_array($site) ? $site : array());
     return $config;
 }
+
+function aircraftNameFormat()
+{
+    $config = moduleConfig();
+    $format = isset($config['aircraftName']) ? $config['aircraftName'] : 'plain';
+    return $format === 'detailed' ? 'detailed' : 'plain';
+}

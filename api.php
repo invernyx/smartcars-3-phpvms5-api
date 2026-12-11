@@ -18,9 +18,6 @@ header('Access-Control-Allow-Methods: GET, POST, OPTIONS, HEAD');
 header("Access-Control-Allow-Headers: Content-Type, Access-Control-Allow-Headers, Authorization, X-Requested-With");
 header('Access-Control-Allow-Origin: *');
 
-if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS' || $_SERVER['REQUEST_METHOD'] === 'HEAD')
-    exit;
-
 $urlNoQuery = explode('?', $_SERVER['REQUEST_URI']);
 $requestURL = explode('/', $urlNoQuery[0]);
 if ($requestURL[0] === '')
@@ -155,14 +152,18 @@ function assertData($source, $data)
             } else
                 $message .= ', ' . $data;
         }
-        error(400, $message);
+        refuse(400, $message, 'invalid_request');
     }
 }
+
+$isPreflight = $_SERVER['REQUEST_METHOD'] === 'OPTIONS' || $_SERVER['REQUEST_METHOD'] === 'HEAD';
 
 if (count($requestURL) > 0) {
     $defaultVersion = '2.0.0';
     $handler = $requestURL[0];
     if (!preg_match('/^[a-z0-9_]+$/', $handler) || !file_exists($defaultVersion . '/handlers/' . $handler . '/environment.php')) {
+        if ($isPreflight)
+            exit;
         error(404, 'The handler provided could not be found');
     }
     $apiVersion = $defaultVersion;
@@ -170,22 +171,31 @@ if (count($requestURL) > 0) {
         $apiVersion = $_GET['v'];
     }
     $handlerFolder = $apiVersion . '/handlers/' . $handler;
+    $route = strtolower(implode('/', array_slice($requestURL, 1)));
+
+    require_once($handlerFolder . '/assets/capabilities.php');
+    $capabilities = routeCapabilities($route);
+    if ($capabilities !== array())
+        header('X-SmartCARS-Capability: ' . implode(', ', $capabilities));
+    if ($isPreflight)
+        exit;
+
     require_once($handlerFolder . '/environment.php');
 
-    if (count($requestURL) === 1) {
-        echo (json_encode(array('apiVersion' => $apiVersion, 'handler' => $handler)));
+    if ($route === '') {
+        echo (json_encode(array('apiVersion' => $apiVersion, 'handler' => $handler, 'capabilities' => moduleCapabilities())));
         exit;
     }
 
     $routes = array(
         'pilot/login', 'pilot/resume', 'pilot/verify', 'pilot/statistics',
         'flights/book', 'flights/bookings', 'flights/cancel', 'flights/charter', 'flights/complete',
-        'flights/rebook', 'flights/search', 'flights/start', 'flights/unbook', 'flights/update',
+        'flights/destinations', 'flights/rebook', 'flights/search', 'flights/search/arrivals', 'flights/start',
+        'flights/unbook', 'flights/update',
         'pireps/details', 'pireps/latest', 'pireps/search',
         'data/aircraft', 'data/airports', 'data/news',
     );
     $openRoutes = array('pilot/login', 'pilot/resume', 'pilot/verify');
-    $route = strtolower(implode('/', array_slice($requestURL, 1)));
     if (!in_array($route, $routes, true)) {
         error(404, 'The handler provided could not be found');
     }

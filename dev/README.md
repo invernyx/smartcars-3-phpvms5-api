@@ -28,7 +28,7 @@ dev/check.sh basics     # one or more areas
 
 ## Seed data
 
-`dev/seed.sql` holds the ids the checks use: airline `VMS`, airports `KJFK` and `KBOS`, aircraft 1 (enabled) and 2 (disabled), schedules 1 (`VMS100` KJFK-KBOS), 2 (`VMS200`) and 3 (`VMS300`, disabled), PIREP 1 (pilot 1) and these pilots, all with the password `password`:
+`dev/seed.sql` holds the ids the checks use: airline `VMS`; airports `KJFK`, `KBOS`, `KPHL` and `KDCA`, all with coordinates; ranks 1 (`New Hire`) and 2 (`Captain`); aircraft 1 (enabled), 2 (disabled) and 3 (`B77W`, enabled, rank level 2, above pilot 1's); schedules 1 (`VMS100` KJFK-KBOS), 2 (`VMS200` KBOS-KJFK) and 3 (`VMS300` KJFK-KBOS, disabled), all three with an empty route, and 4 to 8, each with a route (`VMS400` KJFK-KBOS, `VMS500` KJFK-KPHL, `VMS600` KBOS-KDCA, `VMS700` KDCA-KJFK on aircraft 3, cargo, flight time 2.30, `VMS800` KPHL-KBOS); pilot custom field 1 (`VATSIM ID`, private) with a value for pilot 1; news 1 with an empty `postedby`; PIREP 1 (pilot 1) and these pilots, all with the password `password`:
 
 | id  | state                    |
 | --- | ------------------------ |
@@ -53,8 +53,8 @@ expect_json 'length' 1
 ```
 
 - `check "name"` starts a check; it passes unless an `expect_*` in it fails.
-- `request METHOD PATH [JSON_BODY] [SESSION]` sets `$STATUS` and `$BODY`; `PATH` is relative to the module URL and may carry a `?` query.
-- `expect_status N`, `expect_json JQ_FILTER EXPECTED` (compares `jq -r` output), `expect_empty_body`, `fail "message"`.
+- `request METHOD PATH [JSON_BODY] [SESSION] [HEADER...]` sets `$STATUS` and `$BODY`; `PATH` is relative to the module URL and may carry a `?` query; each `HEADER` is sent as is (`'User-Agent: smartCARS/4.0.0'`).
+- `expect_status N`, `expect_json JQ_FILTER EXPECTED` (compares `jq -r` output), `expect_header NAME EXPECTED` (an empty `EXPECTED` for a header that must be absent), `expect_empty_body`, `fail "message"`; `response_header NAME` prints a header of the last answer.
 - `login USERNAME PASSWORD` prints the session.
 - `sql "QUERY"` prints the rows tab-separated; `reset_fixtures` reloads `seed.sql`.
 - `set_config NAME PHP_VALUE` sets a phpVMS config value (`set_config DISABLE_BIDS_ON_BID true`), applied after phpVMS's own defaults; `clear_config` removes every override.

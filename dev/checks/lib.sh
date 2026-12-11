@@ -36,15 +36,27 @@ fail() {
 
 request() {
     local method="$1" path="$2" body="${3:-}" session="${4:-}"
-    local args=(-s --path-as-is -o /tmp/check-body -w '%{http_code}' -X "$method")
+    shift $(($# < 4 ? $# : 4))
+    local args=(-s --path-as-is -D /tmp/check-headers -w '%{http_code}')
+    if [ "$method" = HEAD ]; then
+        # Without -I curl waits for a body a HEAD answer never sends; -I also prints the headers in its place.
+        args+=(-I -o /dev/null)
+    else
+        args+=(-o /tmp/check-body -X "$method")
+    fi
     if [ -n "$body" ]; then
         args+=(-H 'Content-Type: application/json' --data "$body")
     fi
     if [ -n "$session" ]; then
         args+=(-H "Authorization: Bearer $session")
     fi
+    local header
+    for header in "$@"; do
+        args+=(-H "$header")
+    done
     path="${path#/}"
     : > /tmp/check-body
+    : > /tmp/check-headers
     STATUS=$(curl "${args[@]}" "$MODULE_URL/$path")
     BODY=$(cat /tmp/check-body)
 }
@@ -63,6 +75,18 @@ expect_json() {
     fi
     if [ "$actual" != "$expected" ]; then
         fail "expected $filter = $expected, got $actual"
+    fi
+}
+
+response_header() {
+    tr -d '\r' < /tmp/check-headers | awk -v name="$1" 'BEGIN { name = tolower(name) } { colon = index($0, ":"); if (colon > 0 && tolower(substr($0, 1, colon - 1)) == name) { value = substr($0, colon + 1); sub(/^[ \t]+/, "", value); print value } }' | tail -n 1
+}
+
+expect_header() {
+    local actual
+    actual=$(response_header "$1")
+    if [ "$actual" != "$2" ]; then
+        fail "expected header $1 = $2, got ${actual:-<none>}"
     fi
 }
 
