@@ -11,7 +11,7 @@ if (isset($_GET['routes']) && in_array($_GET['routes'], array('1', 'true'), true
     $minutesSql = flightTimeMinutesSql('s.flighttime');
     $rows = searchFetch(
         $database,
-        'SELECT s.depicao AS departure, s.arricao AS arrival, COUNT(*) AS flights, MIN(s.distance) AS distance,'
+        'SELECT s.depicao AS departure, s.arricao AS arrival, COUNT(*) AS flights, MIN(' . scheduleDistanceNmSql() . ') AS distance,'
             . ' MIN(' . $minutesSql . ') AS minimumMinutes, MAX(' . $minutesSql . ') AS maximumMinutes, MIN(' . routeKeySql() . ') AS routeKey'
             . ' FROM ' . dbPrefix . 'schedules AS s' . routeAirportJoinsSql() . scheduleWhereSql($filter)
             . ' GROUP BY s.depicao, s.arricao ORDER BY routeKey, s.depicao, s.arricao LIMIT ' . DESTINATION_ROUTES_LIMIT,
@@ -23,7 +23,7 @@ if (isset($_GET['routes']) && in_array($_GET['routes'], array('1', 'true'), true
             'departure' => (string) $row['departure'],
             'arrival' => (string) $row['arrival'],
             'flights' => intval($row['flights']),
-            'distance' => sentDistanceNm($row['distance']),
+            'distance' => floatval($row['distance']),
             'minimumFlightTime' => round(intval($row['minimumMinutes']) / 60, 2),
             'maximumFlightTime' => round(intval($row['maximumMinutes']) / 60, 2),
         );

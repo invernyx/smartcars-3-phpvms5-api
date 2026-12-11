@@ -228,3 +228,54 @@ expect_status 200
 expect_ids 5,1,4,16,17
 sql 'DELETE FROM phpvms_schedules WHERE id IN (16, 17)'
 sql 'DELETE FROM phpvms_airports WHERE id = 5'
+
+check "a cursor with a character MySQL cannot take, or a non-numeric id, answers 400 Invalid cursor"
+request GET "flights/search?cursor=$(base64url "$(printf '{"k":1,"d":"\xf0\x9f\x98\x80","a":"KBOS","i":"1"}')")" "" "$pilot1"
+expect_status 400
+expect_json .code invalid_request
+expect_json .message 'Invalid cursor'
+request GET "flights/search?cursor=$(base64url '{"k":1,"d":"KJFK","a":"KBOS","i":"x1"}')" "" "$pilot1"
+expect_status 400
+expect_json .code invalid_request
+expect_json .message 'Invalid cursor'
+
+check "an emoji airport filter answers like an unknown airport"
+request GET 'flights/search?departureAirport=%F0%9F%98%80&arrivalAirport=KDCA' "" "$pilot1"
+expect_status 200
+expect_ids 6
+request POST flights/search/arrivals "$(printf '{"departureAirports":["\xf0\x9f\x98\x80"]}')" "$pilot1"
+expect_status 200
+expect_json length 0
+expect_header X-SmartCARS-Total-Flights 0
+request POST flights/search/arrivals "$(printf '{"departureAirports":["KJFK"],"arrivalAirports":["\xf0\x9f\x98\x80"]}')" "$pilot1"
+expect_status 200
+expect_json length 0
+request GET 'flights/destinations?departure=%F0%9F%98%80' "" "$pilot1"
+expect_status 200
+expect_json length 0
+
+check "an emoji callsign answers an empty page with totals 0"
+request GET 'flights/search?callsign=%F0%9F%98%80' "" "$pilot1"
+expect_status 200
+expect_json length 0
+expect_header X-SmartCARS-Total-Flights 0
+expect_header X-SmartCARS-Total-Routes 0
+
+check "flight times are sent in hours rounded to 2 decimals"
+request GET 'flights/search?departureAirport=KJFK&arrivalAirport=KBOS' "" "$pilot1"
+expect_status 200
+expect_json '.[] | select(.id == 4) | .flightTime' 1.33
+
+check "perArrivalLimit reads candidates past the first batch"
+sql "INSERT INTO phpvms_schedules (id, code, flightnum, depicao, arricao, route, route_details, aircraft, flightlevel, distance, deptime, arrtime, flighttime, daysofweek, price, flighttype, notes, enabled)
+    SELECT 1000 + n, 'VMS', CONCAT('9', n), 'KJFK', 'KBOS', '', '', '1', '24000', 163, '08:00', '09:15', 1.15, '0123456', 150, 'P', '', 1
+    FROM (SELECT a.d * 100 + b.d * 10 + c.d AS n FROM
+        (SELECT 0 d UNION SELECT 1 UNION SELECT 2 UNION SELECT 3 UNION SELECT 4 UNION SELECT 5 UNION SELECT 6 UNION SELECT 7 UNION SELECT 8 UNION SELECT 9) a,
+        (SELECT 0 d UNION SELECT 1 UNION SELECT 2 UNION SELECT 3 UNION SELECT 4 UNION SELECT 5 UNION SELECT 6 UNION SELECT 7 UNION SELECT 8 UNION SELECT 9) b,
+        (SELECT 0 d UNION SELECT 1 UNION SELECT 2 UNION SELECT 3 UNION SELECT 4 UNION SELECT 5 UNION SELECT 6 UNION SELECT 7 UNION SELECT 8 UNION SELECT 9) c) digits"
+request POST flights/search/arrivals '{"departureAirports":["KJFK","KBOS"],"perArrivalLimit":1}' "$pilot1"
+expect_status 200
+expect_ids 5,2,1,6
+request POST flights/search/arrivals '{"departureAirports":["KJFK"],"arrivalAirports":["KBOS"],"perArrivalLimit":1000}' "$pilot1"
+expect_json length 250
+sql 'DELETE FROM phpvms_schedules WHERE id >= 1000'

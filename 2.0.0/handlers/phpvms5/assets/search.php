@@ -9,6 +9,8 @@ define('TOTAL_FLIGHTS_HEADER', 'X-SmartCARS-Total-Flights');
 define('TOTAL_ROUTES_HEADER', 'X-SmartCARS-Total-Routes');
 define('NEXT_CURSOR_HEADER', 'X-SmartCARS-Next-Cursor');
 define('INVALID_CURSOR_MESSAGE', 'Invalid cursor');
+define('AIRPORT_CODE_PATTERN', '/^[A-Za-z0-9]{1,5}$/');
+define('PER_ARRIVAL_CANDIDATE_BATCH', 500);
 
 function newScheduleFilter()
 {
@@ -53,12 +55,8 @@ function routeOrderSql()
     return ' ORDER BY routeKey, s.depicao, s.arricao, s.id';
 }
 
-function sentDistanceNm($vaDistance)
-{
-    return round(distanceToNm($vaDistance), 1);
-}
-
-// Rounded the way sentDistanceNm sends it, so a filter of the distance shown matches that schedule on every unit.
+// Both the sent distance and the distance filters use this one expression, so a filter of the distance shown
+// matches that schedule on every unit, even where MySQL and PHP would round a .x5 differently.
 function scheduleDistanceNmSql()
 {
     return 'ROUND(s.distance / ' . number_format(nauticalMileFactor(), 6, '.', '') . ', 1)';
@@ -68,7 +66,7 @@ function scheduleFlightColumnsSql()
 {
     return 's.id, s.code, s.flightnum AS number, s.flighttype AS type, s.depicao AS departureAirport,'
         . ' s.arricao AS arrivalAirport, s.route, s.aircraft, s.flightlevel AS flightLevel,'
-        . ' s.distance, s.deptime AS departureTime, s.arrtime AS arrivalTime,'
+        . ' ' . scheduleDistanceNmSql() . ' AS distance, s.deptime AS departureTime, s.arrtime AS arrivalTime,'
         . ' ' . flightTimeMinutesSql('s.flighttime') . ' AS flightMinutes, s.daysofweek AS daysOfWeek, s.notes';
 }
 
@@ -82,9 +80,15 @@ function searchFetch(Database $database, $query, array $parameters)
     return $rows;
 }
 
+function isAirportCode($value)
+{
+    return is_string($value) && preg_match(AIRPORT_CODE_PATTERN, $value) === 1;
+}
+
 function knownAirports(Database $database, array $icaos)
 {
-    $icaos = array_values(array_unique(array_filter($icaos, 'is_string')));
+    // The connection is utf8 and the columns latin1: a character MySQL cannot convert fails the whole query.
+    $icaos = array_values(array_unique(array_filter($icaos, 'isAirportCode')));
     if ($icaos === array())
         return array();
     $rows = searchFetch($database, 'SELECT icao FROM ' . dbPrefix . 'airports WHERE icao IN (' . sqlPlaceholders(count($icaos)) . ')', $icaos);
@@ -139,7 +143,9 @@ function searchScheduleFilter(Database $database, array $source)
     addRangeConditions($filter, $source);
 
     $callsign = isset($source['callsign']) && is_string($source['callsign']) ? strtoupper(trim($source['callsign'])) : '';
-    if ($callsign !== '')
+    if ($callsign !== '' && preg_match('/^[\x20-\x7E]+$/', $callsign) !== 1)
+        addScheduleCondition($filter, '1 = 0');
+    elseif ($callsign !== '')
         addScheduleCondition($filter, 'UPPER(CONCAT(s.code, s.flightnum)) LIKE ?', array('%' . addcslashes($callsign, '\\%_') . '%'));
 
     if (isset($source['aircraft']) && is_numeric($source['aircraft']))
@@ -170,9 +176,9 @@ function decodeSearchCursor($raw)
     if (
         !is_array($cursor)
         || !isset($cursor['k']) || !is_int($cursor['k'])
-        || !isset($cursor['d']) || !is_string($cursor['d'])
-        || !isset($cursor['a']) || !is_string($cursor['a'])
-        || !isset($cursor['i']) || !is_string($cursor['i'])
+        || !isset($cursor['d']) || !isAirportCode($cursor['d'])
+        || !isset($cursor['a']) || !isAirportCode($cursor['a'])
+        || !isset($cursor['i']) || !is_string($cursor['i']) || preg_match('/^\d+$/', $cursor['i']) !== 1
     )
         return false;
     return array('k' => $cursor['k'], 'd' => $cursor['d'], 'a' => $cursor['a'], 'i' => $cursor['i']);
@@ -224,10 +230,10 @@ function scheduleFlightOutput(array $row)
         'route' => $route === '' ? array() : preg_split('/\s+/', $route),
         'aircraft' => intval($row['aircraft']),
         'flightLevel' => intval($row['flightLevel']),
-        'distance' => sentDistanceNm($row['distance']),
+        'distance' => floatval($row['distance']),
         'departureTime' => scheduleClockTime($row['departureTime']),
         'arrivalTime' => scheduleClockTime($row['arrivalTime']),
-        'flightTime' => intval($row['flightMinutes']) / 60,
+        'flightTime' => round(intval($row['flightMinutes']) / 60, 2),
         'daysOfWeek' => scheduleDaysOfWeek($row['daysOfWeek']),
         'notes' => $row['notes'],
     );
@@ -275,25 +281,36 @@ function sendFlightPage(Database $database, array $filter, $limit, $cursor)
     sendFlights($rows);
 }
 
+// Candidates are read in route order a batch at a time, so a large timetable is never held in memory at once.
 function sendFlightsPerArrival(Database $database, array $filter, $limit, $perArrivalLimit)
 {
-    $candidates = searchFetch(
-        $database,
-        'SELECT s.id, s.arricao, ' . routeKeySql() . ' AS routeKey FROM ' . dbPrefix . 'schedules AS s'
-            . routeAirportJoinsSql() . scheduleWhereSql($filter) . routeOrderSql(),
-        $filter['parameters']
-    );
     $countsByArrival = array();
     $ids = array();
-    foreach ($candidates as $candidate) {
-        $arrival = $candidate['arricao'];
-        $countsByArrival[$arrival] = (isset($countsByArrival[$arrival]) ? $countsByArrival[$arrival] : 0) + 1;
-        if ($countsByArrival[$arrival] > $perArrivalLimit)
-            continue;
-        $ids[] = intval($candidate['id']);
-        if (count($ids) >= $limit)
-            break;
-    }
+    $after = null;
+    do {
+        $batch = $filter;
+        if ($after !== null)
+            addScheduleCondition($batch, '(' . routeKeySql() . ', s.depicao, s.arricao, s.id) > (?, ?, ?, ?)', $after);
+        $candidates = searchFetch(
+            $database,
+            'SELECT s.id, s.depicao, s.arricao, ' . routeKeySql() . ' AS routeKey FROM ' . dbPrefix . 'schedules AS s'
+                . routeAirportJoinsSql() . scheduleWhereSql($batch) . routeOrderSql() . ' LIMIT ' . PER_ARRIVAL_CANDIDATE_BATCH,
+            $batch['parameters']
+        );
+        foreach ($candidates as $candidate) {
+            $arrival = $candidate['arricao'];
+            $countsByArrival[$arrival] = (isset($countsByArrival[$arrival]) ? $countsByArrival[$arrival] : 0) + 1;
+            if ($countsByArrival[$arrival] > $perArrivalLimit)
+                continue;
+            $ids[] = intval($candidate['id']);
+            if (count($ids) >= $limit)
+                break 2;
+        }
+        if ($candidates !== array()) {
+            $last = $candidates[count($candidates) - 1];
+            $after = array((float) $last['routeKey'], $last['depicao'], $last['arricao'], intval($last['id']));
+        }
+    } while (count($candidates) === PER_ARRIVAL_CANDIDATE_BATCH);
     if ($ids === array()) {
         echo json_encode(array());
         return;
