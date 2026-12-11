@@ -69,7 +69,7 @@ This URL will be the "Script URL" option in smartCARS 3 Central when managing yo
 
 ### 2.0.0
 
-Version 2.0.0 fixes security issues in the session handling and the bookings, makes bookings follow the website's own rules, and makes filing a flight safe to retry. A smartCARS client needs no change: apart from the refusals listed under "Changed behavior", every request and answer stays as it was. Tested on phpVMS 5.5.2 with PHP 7.0 and PHP 7.4 and MySQL 5.7. phpVMS 5.5.2 itself does not run on PHP 8 (its own pages stop with the fatal error `Undefined constant "OBJECT"`), so the module was not tested there.
+Version 2.0.0 hardens the session handling and the bookings, makes bookings follow the website's own rules, and makes filing a flight safe to retry. A smartCARS client needs no change: apart from the refusals listed under "Changed behavior", every request and answer stays as it was. Tested on phpVMS 5.5.2 with PHP 7.0 and PHP 7.4 and MySQL 5.7. phpVMS 5.5.2 itself does not run on PHP 8 (its own pages stop with the fatal error `Undefined constant "OBJECT"`), so the module was not tested there.
 
 The major version marks the PHP 7.0 floor and the stricter refusals; a smartCARS client still needs no change.
 
@@ -83,12 +83,12 @@ The major version marks the PHP 7.0 floor and the stricter refusals; a smartCARS
 
 **Security**
 
-- Authenticated routes take the pilot from the session row only, never from the pilot id inside the session token, and check the session's expiry, which 1.0.2 did not do outside `pilot/resume` and `pilot/verify`. A session is refused even on a site where the module's tables do not exist yet: 1.0.2 could accept any session there.
-- New sessions are made from 32 random bytes (1.0.2 signed them with a key derived from the time), stored as a SHA-256 hash instead of in clear, and end when the pilot's password changes. Sessions issued by 1.0.2 keep working until they expire.
-- Every authenticated route checks the pilot's state, not only sign-in: a pilot who is pending, rejected or whose status may not sign in (`PILOT_STATUS_TYPES` `canlogin`, inactive and banned in the default config) is refused with the answers listed under "Changed behavior". 1.0.2 let suspended and banned pilots sign in and fly. A pilot on leave keeps flying.
+- Authenticated routes take the pilot from the session row only, never from the pilot id inside the session token, and check the session's expiry. A session is refused on a site where the module's tables do not exist yet.
+- New sessions are made from 32 random bytes, stored as a SHA-256 hash instead of in clear, and end when the pilot's password changes. Sessions issued by 1.0.2 keep working until they expire.
+- Every authenticated route checks the pilot's state, not only sign-in: a pilot who is pending, rejected or whose status may not sign in (`PILOT_STATUS_TYPES` `canlogin`, inactive and banned in the default config) is refused with the answers listed under "Changed behavior". A pilot on leave keeps flying.
 - Failed sign-ins are limited to 10 a minute per pilot account. Past that, `pilot/login` answers `429` with the code `too_many_attempts` until the minute is over, even with the right password. A username that does not exist is not counted, and `pilot/resume` is not affected. Passwords are compared in constant time.
-- `flights/rebook`, `flights/start` and `flights/unbook` act only on the signed-in pilot's own bookings. 1.0.2's `flights/rebook` changed the aircraft of any booking and `flights/start` started any booking.
-- Only the module's routes are served: any other path answers `404` before the database is opened, a handler name that is not plain answers `404`, and a `?v=` that is not a version number is ignored. 1.0.2 loaded whatever PHP file under the version folder the URL named, `..` included.
+- `flights/rebook`, `flights/start` and `flights/unbook` act only on the signed-in pilot's own bookings.
+- Only the module's routes are served: any other path answers `404` before the database is opened, a handler name that is not plain answers `404`, and a `?v=` that is not a version number is ignored.
 - The `.htaccess` denies direct access to the version folders and to `smartcars-config.php`.
 - `flights/charter` no longer creates an airline for an unknown three-letter prefix.
 - The tracking id `flights/start` answers comes from a cryptographic random generator.
