@@ -5,6 +5,14 @@
 
 define('MODULE_SCHEMA_VERSION', 2);
 
+function runModuleStatement(Database $database, $statement, $parameters = array())
+{
+    $result = $database->execute($statement, $parameters);
+    if ($result instanceof Exception)
+        error_log('smartCARS: ' . $statement . ' failed: ' . $result->getMessage());
+    return $result === true;
+}
+
 function moduleColumnExists(Database $database, $table, $column)
 {
     $columns = $database->fetch('SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?', array($table, $column));
@@ -15,8 +23,9 @@ function addModuleColumn(Database $database, $table, $column, $definition)
 {
     if (moduleColumnExists($database, $table, $column))
         return true;
-    $database->execute('ALTER TABLE ' . $table . ' ADD COLUMN ' . $column . ' ' . $definition);
-    // Checked again instead of trusting the ALTER: a request migrating at the same time may have added it first.
+    if (runModuleStatement($database, 'ALTER TABLE ' . $table . ' ADD COLUMN ' . $column . ' ' . $definition))
+        return true;
+    // A request migrating at the same time may have added it first.
     return moduleColumnExists($database, $table, $column);
 }
 
@@ -35,9 +44,10 @@ function moduleSchemaVersion(Database $database)
 
 function migrateModuleSchema(Database $database)
 {
+    // A new sessions table gets varchar(191): 256 utf8 characters exceed MySQL 5.6's 767-byte key limit.
     $tables = array(
         'smartCARS3_Schema' => 'version INT NOT NULL',
-        'smartCARS3_Sessions' => 'pilotID int(11) NOT NULL, sessionID varchar(256) NOT NULL, expiry int(11) NOT NULL, isHashed TINYINT NOT NULL DEFAULT 0, saltFingerprint CHAR(64) NULL, PRIMARY KEY(pilotID, sessionID)',
+        'smartCARS3_Sessions' => 'pilotID int(11) NOT NULL, sessionID varchar(191) NOT NULL, expiry int(11) NOT NULL, isHashed TINYINT NOT NULL DEFAULT 0, saltFingerprint CHAR(64) NULL, PRIMARY KEY(pilotID, sessionID)',
         'smartCARS3_OngoingFlights' => 'timestamp TIMESTAMP DEFAULT NOW() NOT NULL, pilotID INT(11) NOT NULL, bidID INT(11) NOT NULL, heading FLOAT NOT NULL, latitude FLOAT NOT NULL, longitude FLOAT NOT NULL, PRIMARY KEY (timestamp, pilotID, bidID)',
         'smartCARS3_FlightData' => 'pilotID int(11) NOT NULL, pirepID int(11) NOT NULL, locations blob NOT NULL, log blob NOT NULL, PRIMARY KEY (pilotID, pirepID)',
         'smartCARS3_BidAircraft' => 'bidID int(11) NOT NULL, aircraftID int(11) NOT NULL, PRIMARY KEY(bidID)',
@@ -45,7 +55,7 @@ function migrateModuleSchema(Database $database)
         'smartCARS3_FiledFlights' => 'pilotID INT NOT NULL, bidID INT NOT NULL, pirepID INT NOT NULL, filedAt INT NOT NULL, PRIMARY KEY (pilotID, bidID)',
     );
     foreach ($tables as $table => $definition) {
-        if ($database->createTable($table, $definition) !== true)
+        if (!runModuleStatement($database, 'CREATE TABLE IF NOT EXISTS ' . $table . ' (' . $definition . ')'))
             return false;
     }
 
@@ -54,9 +64,9 @@ function migrateModuleSchema(Database $database)
     if (!addModuleColumn($database, 'smartCARS3_Sessions', 'saltFingerprint', 'CHAR(64) NULL'))
         return false;
 
-    if ($database->execute('DELETE FROM smartCARS3_Schema') !== true)
+    if (!runModuleStatement($database, 'DELETE FROM smartCARS3_Schema'))
         return false;
-    return $database->execute('INSERT INTO smartCARS3_Schema (version) VALUES (?)', array(MODULE_SCHEMA_VERSION)) === true;
+    return runModuleStatement($database, 'INSERT INTO smartCARS3_Schema (version) VALUES (?)', array(MODULE_SCHEMA_VERSION));
 }
 
 function ensureModuleSchema(Database $database)
@@ -66,6 +76,7 @@ function ensureModuleSchema(Database $database)
     try {
         return migrateModuleSchema($database);
     } catch (Exception $e) {
+        error_log('smartCARS: updating the module tables failed: ' . $e->getMessage());
         return false;
     }
 }

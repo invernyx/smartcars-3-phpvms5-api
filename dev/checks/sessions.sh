@@ -10,6 +10,18 @@ drop_module_tables() {
     fi
 }
 
+restore_pilot_1() {
+    local row salt state
+    row=$(grep -E "^ *\(1, 'Active'" /seed.sql)
+    salt=$(printf '%s' "$row" | sed -nE "s/.*\)\), '([^']*)',.*/\1/p")
+    state=$(printf '%s' "$row" | sed -nE "s/.*, ([0-9]+), ([0-9]+), NOW\(\).*/confirmed = \1, retired = \2/p")
+    if [ -z "$salt" ] || [ -z "$state" ]; then
+        echo "restore_pilot_1: pilot 1 not found in seed.sql" >&2
+        exit 2
+    fi
+    sql "UPDATE phpvms_pilots SET salt = '$salt', $state WHERE pilotid = 1"
+}
+
 site_request() {
     MODULE_URL="${MODULE_URL%/api/*}" request "$@"
 }
@@ -26,6 +38,9 @@ if [ "$(sql "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA =
 fi
 
 check "every module table exists after the first request, at schema version 2"
+if [ "$(sql "SELECT CHARACTER_MAXIMUM_LENGTH FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'smartCARS3_Sessions' AND COLUMN_NAME = 'sessionID'")" != 191 ]; then
+    fail "a new smartCARS3_Sessions.sessionID is not varchar(191)"
+fi
 for table in Schema Sessions OngoingFlights FlightData BidAircraft LoginAttempts FiledFlights; do
     if [ "$(sql "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'smartCARS3_$table'")" != 1 ]; then
         fail "smartCARS3_$table does not exist"
@@ -45,6 +60,9 @@ expect_status 200
 expect_json .pirepsFiled 1
 if [ "$(sql "SELECT CONCAT(isHashed, ':', IFNULL(saltFingerprint, 'null')) FROM smartCARS3_Sessions WHERE sessionID = '$upgraded_session'" 2>/dev/null)" != "0:null" ]; then
     fail "the 1.0.2 row was not kept with isHashed 0 and no fingerprint"
+fi
+if [ "$(sql "SELECT CHARACTER_MAXIMUM_LENGTH FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'smartCARS3_Sessions' AND COLUMN_NAME = 'sessionID'")" != 256 ]; then
+    fail "an existing smartCARS3_Sessions.sessionID was resized"
 fi
 
 check "a request without an Authorization header is refused"
@@ -119,6 +137,7 @@ expect_status 200
 expect_json .pirepsFiled 0
 
 check "a suspended pilot's session is refused, a pilot on leave keeps it"
+restore_pilot_1
 sql "UPDATE phpvms_pilots SET retired = 2 WHERE pilotid = 1"
 request GET pilot/statistics "" "$session"
 expect_status 403
@@ -131,9 +150,9 @@ sql "UPDATE phpvms_pilots SET retired = 9 WHERE pilotid = 1"
 request GET pilot/statistics "" "$session"
 expect_status 403
 expect_json .code pilot_suspended
-sql "UPDATE phpvms_pilots SET retired = 0 WHERE pilotid = 1"
 
 check "a pending or rejected pilot's session is refused"
+restore_pilot_1
 sql "UPDATE phpvms_pilots SET confirmed = 0 WHERE pilotid = 1"
 request GET pilot/statistics "" "$session"
 expect_status 409
@@ -142,18 +161,19 @@ sql "UPDATE phpvms_pilots SET confirmed = 2 WHERE pilotid = 1"
 request GET pilot/statistics "" "$session"
 expect_status 403
 expect_json .code pilot_rejected
-sql "UPDATE phpvms_pilots SET confirmed = 1 WHERE pilotid = 1"
+restore_pilot_1
 request GET pilot/statistics "" "$session"
 expect_status 200
 
 check "a hashed session ends when the pilot's salt changes"
+restore_pilot_1
 sql "UPDATE phpvms_pilots SET salt = 'changed' WHERE pilotid = 1"
 request GET pilot/statistics "" "$session"
 expect_status 401
 expect_json .message 'The session provided is not valid'
-sql "UPDATE phpvms_pilots SET salt = 'salt1' WHERE pilotid = 1"
 
 check "a path outside the route list answers 404"
+restore_pilot_1
 request GET flights/../pilot/statistics "" "$session"
 expect_status 404
 expect_json .message 'The handler provided could not be found'
