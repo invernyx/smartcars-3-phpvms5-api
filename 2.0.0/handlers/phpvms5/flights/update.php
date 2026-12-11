@@ -31,6 +31,9 @@ $phaseDetails = array(
     'diverted' => DIVERTED_PHASE_DETAIL,
 );
 
+// A diverted flight shows Diverted only in the air, as phpVMS 7 does; Paused and the ground phases keep their text.
+$airbornePhaseDetails = array('Take off', 'Climb out', 'Climb', 'Cruise', 'Descent', 'Approach', 'Final', 'Go around');
+
 $database->execute('DELETE FROM smartCARS3_OngoingFlights WHERE timestamp < DATE_SUB(NOW(), INTERVAL 18 HOUR)');
 
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
@@ -89,7 +92,9 @@ if (isset($_POST['paused']) && $_POST['paused'] === true) {
 $arrival = $flightDetails['arricao'];
 if ($row !== null && $row['diversion'] !== null) {
     $arrival = $row['diversion'];
-    $phaseDetail = DIVERTED_PHASE_DETAIL;
+    if (in_array($phaseDetail, $airbornePhaseDetails, true)) {
+        $phaseDetail = DIVERTED_PHASE_DETAIL;
+    }
 }
 
 require_once('../core/common/NavData.class.php');

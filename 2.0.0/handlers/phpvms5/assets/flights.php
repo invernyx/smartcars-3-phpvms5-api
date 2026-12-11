@@ -119,9 +119,47 @@ function requestedFlight(Database $database, $pilotId, array $input)
         $bidId = intval($input['bidID']);
     }
     $uuid = isset($input['uuid']) ? $input['uuid'] : null;
+    if ($uuid === null && $bidId !== null) {
+        $row = openBidFlight($database, $pilotId, $bidId);
+        if ($row !== null)
+            return array('row' => $row, 'bidID' => $bidId, 'isUuidSent' => false);
+    }
     $resolved = resolveFlight($database, $pilotId, $uuid, $bidId);
     $resolved['isUuidSent'] = $uuid !== null;
     return $resolved;
+}
+
+function readRows(Database $database, $query, array $parameters)
+{
+    // Database prepares outside its try, so a statement the server rejects throws instead of answering null.
+    try {
+        $rows = $database->fetch($query, $parameters);
+    } catch (Exception $e) {
+        error_log('smartCARS: ' . $query . ' failed: ' . $e->getMessage());
+        return null;
+    }
+    if ($rows === null)
+        error_log('smartCARS: ' . $query . ' failed');
+    return $rows;
+}
+
+function openBidFlight(Database $database, $pilotId, $bidId)
+{
+    $rows = readRows($database, "SELECT * FROM smartCARS3_Flights WHERE pilotID = ? AND bidID = ? AND state = 'open' ORDER BY createdAt DESC LIMIT 1", array(intval($pilotId), intval($bidId)));
+    if ($rows === null)
+        error(500, 'The flight could not be checked');
+    return $rows === array() ? null : $rows[0];
+}
+
+function markBidFlights(Database $database, $pilotId, $bidId, $state, $pirepId)
+{
+    if (!in_array($state, array('filed', 'cancelled'), true))
+        return false;
+    return runModuleStatement(
+        $database,
+        "UPDATE smartCARS3_Flights SET state = ?, pirepID = ?, updatedAt = ? WHERE pilotID = ? AND bidID = ? AND state = 'open'",
+        array($state, $pirepId === null ? null : intval($pirepId), time(), intval($pilotId), intval($bidId))
+    );
 }
 
 function refuseUnnamedFlight(array $resolved)
@@ -150,7 +188,7 @@ function isKnownAirport(Database $database, $icao)
 {
     if (!is_string($icao) || preg_match('/\A[A-Z0-9]{1,4}\z/', $icao) !== 1)
         return false;
-    $rows = fetchAfterFiling($database, 'SELECT icao FROM ' . dbPrefix . 'airports WHERE icao = ?', array($icao));
+    $rows = readRows($database, 'SELECT icao FROM ' . dbPrefix . 'airports WHERE icao = ?', array($icao));
     if ($rows === null)
         error(500, 'The airport could not be checked');
     return $rows !== array();
@@ -160,7 +198,7 @@ function plannedArrival(Database $database, $pilotId, array $row)
 {
     if ($row['bidID'] === null)
         return $row['arricao'] === null ? null : strtoupper($row['arricao']);
-    $rows = fetchAfterFiling($database, 'SELECT s.arricao FROM ' . dbPrefix . 'schedules s INNER JOIN ' . dbPrefix . 'bids b ON b.routeid = s.id WHERE b.bidid = ? AND b.pilotid = ?', array(intval($row['bidID']), intval($pilotId)));
+    $rows = readRows($database, 'SELECT s.arricao FROM ' . dbPrefix . 'schedules s INNER JOIN ' . dbPrefix . 'bids b ON b.routeid = s.id WHERE b.bidid = ? AND b.pilotid = ?', array(intval($row['bidID']), intval($pilotId)));
     if ($rows === null)
         error(500, 'The flight could not be checked');
     return $rows === array() ? null : strtoupper($rows[0]['arricao']);

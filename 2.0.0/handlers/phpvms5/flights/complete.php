@@ -13,11 +13,11 @@ require_once('../core/common/ACARSData.class.php');
 
 define('PIREP_SOURCE_MAX_LENGTH', 25);
 
-function completeBookedFlight(Database $database, array $pilot, $pilotID, array $flight, $userAgent)
+function completeBookedFlight(Database $database, array $pilot, $pilotID, array $flight, array $input, $userAgent)
 {
-    assertData($_POST, array('aircraft' => 'int'));
+    assertData($input, array('aircraft' => 'int'));
     $bidID = $flight['bidID'];
-    return withFlightLock($database, $flight, function () use ($database, $pilot, $pilotID, $flight, $bidID, $userAgent) {
+    return withFlightLock($database, $flight, function () use ($database, $pilot, $pilotID, $flight, $input, $bidID, $userAgent) {
         $row = $flight['row'] === null ? null : lockedFlightRow($database, $pilotID, $flight['row']);
         if ($row !== null && $row['state'] === 'filed' && $row['pirepID'] !== null)
             return intval($row['pirepID']);
@@ -30,8 +30,7 @@ function completeBookedFlight(Database $database, array $pilot, $pilotID, array 
         if ($bids === array()) {
             $filedPirepID = filedPirepId($database, $pilotID, $bidID);
             if ($filedPirepID !== null) {
-                if ($row !== null)
-                    markFlight($database, $pilotID, $row['uuid'], 'filed', $filedPirepID);
+                markBidFlights($database, $pilotID, $bidID, 'filed', $filedPirepID);
                 return $filedPirepID;
             }
             refuse(404, 'There is no ongoing flight', 'no_active_flight');
@@ -43,10 +42,10 @@ function completeBookedFlight(Database $database, array $pilot, $pilotID, array 
             refuse(404, 'There is no ongoing flight', 'no_active_flight');
         $route = $route[0];
 
-        $flightLog = base64_decode($_POST['flightLog'], true);
+        $flightLog = base64_decode($input['flightLog'], true);
         if ($flightLog === false)
             refuse(422, 'Invalid flight log', 'invalid_request');
-        $flightData = base64_decode($_POST['flightData'], true);
+        $flightData = base64_decode($input['flightData'], true);
         if ($flightData !== false)
             $flightData = json_decode($flightData, true);
         if (!is_array($flightData) || array_values($flightData) !== $flightData)
@@ -58,20 +57,20 @@ function completeBookedFlight(Database $database, array $pilot, $pilotID, array 
             'flightnum' => $route['flightnum'],
             'depicao' => $route['depicao'],
             'arricao' => filedArrival($database, $row, $route['arricao']),
-            'route' => implode(' ', $_POST['route']),
-            'aircraft' => filedAircraftId($database, $bidID, $_POST['aircraft'], $route['aircraft'], $pilot['ranklevel']),
-            'flighttime' => sprintf('%01d:%02d', floor($_POST['flightTime']), round($_POST['flightTime'] * 60) % 60),
-            'landingrate' => round($_POST['landingRate']),
+            'route' => implode(' ', $input['route']),
+            'aircraft' => filedAircraftId($database, $bidID, $input['aircraft'], $route['aircraft'], $pilot['ranklevel']),
+            'flighttime' => sprintf('%01d:%02d', floor($input['flightTime']), round($input['flightTime'] * 60) % 60),
+            'landingrate' => round($input['landingRate']),
             'submitdate' => date('Y-m-d H:i:s'),
-            'fuelused' => $_POST['fuelUsed'],
+            'fuelused' => $input['fuelUsed'],
             'source' => clientName($userAgent, PIREP_SOURCE_MAX_LENGTH),
-            'load' => filedLoad($_POST, $route['flighttype'], $userAgent),
-            'distance' => filedDistance($_POST),
+            'load' => filedLoad($input, $route['flighttype'], $userAgent),
+            'distance' => filedDistance($input),
             'log' => implode('*', explode("\n", $flightLog)),
-            'comment' => isset($_POST['comments']) && is_string($_POST['comments']) ? $_POST['comments'] : ''
+            'comment' => isset($input['comments']) && is_string($input['comments']) ? $input['comments'] : ''
         );
 
-        $filedValues = filedFlightValues($_POST);
+        $filedValues = filedFlightValues($input);
 
         // FilePIREP removes some bid of the pilot with the same code and flight number, not necessarily this one.
         $otherBids = otherBidsOnFlight($database, $pilotID, $bidID, $route['code'], $route['flightnum']);
@@ -92,8 +91,7 @@ function completeBookedFlight(Database $database, array $pilot, $pilotID, array 
         // A duplicate answers the earlier PIREP, which keeps the values and flight data it was filed with.
         $isNewPirep = PIREPData::$pirepid !== null;
         recordFiledFlight($database, $pilotID, $bidID, $pirepID);
-        if ($row !== null)
-            markFlight($database, $pilotID, $row['uuid'], 'filed', $pirepID);
+        markBidFlights($database, $pilotID, $bidID, 'filed', $pirepID);
         $plannedArrival = strtoupper($route['arricao']);
         $isDiverted = $data['arricao'] !== $plannedArrival;
         if ($isNewPirep) {
@@ -129,7 +127,7 @@ if ($flight['row'] === null && $flight['bidID'] === null)
 $userAgent = isset($_SERVER['HTTP_USER_AGENT']) ? $_SERVER['HTTP_USER_AGENT'] : null;
 if ($flight['row'] !== null && $flight['row']['kind'] !== 'booked')
     refuse(404, 'There is no ongoing flight', 'no_active_flight');
-$pirepID = completeBookedFlight($database, $pilot, $pilotID, $flight, $userAgent);
+$pirepID = completeBookedFlight($database, $pilot, $pilotID, $flight, $_POST, $userAgent);
 
 $answer = array('pirepID' => $pirepID);
 $status = filedStatus($database, $pirepID);

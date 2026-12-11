@@ -263,3 +263,63 @@ expect_status 200
 pirep=$(printf '%s' "$BODY" | jq -r .pirepID)
 [ "$(sql "SELECT arricao FROM phpvms_pireps WHERE pirepid = $pirep")" = KDCA ] || fail "the PIREP is not filed at KDCA"
 [ "$(sql "SELECT GROUP_CONCAT(comment) FROM phpvms_pirepcomments WHERE pirepid = $pirep")" = "Diverted from KPHL to KDCA" ] || fail "unexpected comments: $(sql "SELECT GROUP_CONCAT(comment) FROM phpvms_pirepcomments WHERE pirepid = $pirep")"
+
+check "a diverted flight shows Diverted only in the air: Paused and ground phases keep their own text"
+age_pireps
+bid=$(book 1 1)
+uuid=$(start_flight "$bid" "$session")
+request POST flights/divert "$(divert_body "$uuid" KPHL)" "$session"
+expect_status 200
+acars_row() {
+    sql "SELECT CONCAT(arricao, ' ', phasedetail) FROM phpvms_acarsdata WHERE pilotid = 1"
+}
+request POST flights/update "$(update_body "{\"uuid\":\"$uuid\",\"paused\":true}")" "$session"
+expect_status 200
+[ "$(acars_row)" = "KPHL Paused" ] || fail "paused: $(acars_row)"
+request POST flights/update "$(update_body "{\"uuid\":\"$uuid\",\"phase\":\"TAXI_IN\"}")" "$session"
+expect_status 200
+[ "$(acars_row)" = "KPHL Taxi to gate" ] || fail "taxi in: $(acars_row)"
+request POST flights/update "$(update_body "{\"uuid\":\"$uuid\",\"phase\":\"deboarding\"}")" "$session"
+[ "$(acars_row)" = "KPHL Deboarding" ] || fail "deboarding: $(acars_row)"
+request POST flights/update "$(update_body "{\"uuid\":\"$uuid\",\"phase\":\"cruise\"}")" "$session"
+[ "$(acars_row)" = "KPHL Diverted" ] || fail "cruise: $(acars_row)"
+request POST flights/update "$(update_body "{\"uuid\":\"$uuid\",\"phase\":\"\"}")" "$session"
+[ "$(acars_row)" = "KPHL Diverted" ] || fail "kept phase: $(acars_row)"
+request POST flights/cancel "{\"uuid\":\"$uuid\"}" "$session"
+sql "DELETE FROM phpvms_bids WHERE bidid = $bid"
+
+check "a flight cancelled by its bidID alone marks its open row cancelled and cannot be diverted"
+bid=$(book 1 2)
+uuid=$(start_flight "$bid" "$session")
+request POST flights/update "$(update_body "{\"bidID\":$bid}")" "$session"
+expect_status 200
+[ "$(sql "SELECT COUNT(*) FROM smartCARS3_OngoingFlights WHERE bidID = $bid AND uuid = '$uuid'")" = 1 ] || fail "the position is not stored with the open row's uuid"
+request POST flights/cancel "{\"bidID\":$bid}" "$session"
+expect_status 200
+[ "$(flight_row "$uuid")" = "$(printf 'cancelled\tNULL\tNULL')" ] || fail "unexpected flight row: $(flight_row "$uuid")"
+request POST flights/divert "$(divert_body "$uuid" KPHL)" "$session"
+expect_status 409
+expect_json .code flight_not_in_progress
+request POST flights/update "$(update_body "{\"bidID\":$bid}")" "$session"
+expect_status 200
+[ "$(sql "SELECT COUNT(*) FROM smartCARS3_OngoingFlights WHERE bidID = $bid AND uuid IS NULL")" = 1 ] || fail "a bid with no open row is not updated as in 2.0.0"
+sql "DELETE FROM phpvms_bids WHERE bidid = $bid"
+
+check "a flight filed by its bidID alone marks its open rows filed and records the tracking id"
+age_pireps
+bid=$(book 1 2)
+older=$(start_flight "$bid" "$session")
+uuid=$(start_flight "$bid" "$session")
+sql "UPDATE smartCARS3_Flights SET createdAt = createdAt - 60 WHERE uuid = '$older'"
+request POST flights/divert "$(divert_body "$uuid" KPHL)" "$session"
+expect_status 200
+request POST flights/complete "$(complete_body "{\"bidID\":$bid}")" "$session"
+expect_status 200
+pirep=$(printf '%s' "$BODY" | jq -r .pirepID)
+[ "$(flight_row "$uuid")" = "$(printf 'filed\t%s\tKPHL' "$pirep")" ] || fail "unexpected flight row: $(flight_row "$uuid")"
+[ "$(sql "SELECT state FROM smartCARS3_Flights WHERE uuid = '$older'")" = filed ] || fail "the older open row of the bid is $(sql "SELECT state FROM smartCARS3_Flights WHERE uuid = '$older'")"
+[ "$(pirep_data "$pirep")" = "$(printf '%s\tKJFK' "$uuid")" ] || fail "unexpected PIREP data: $(pirep_data "$pirep")"
+[ "$(sql "SELECT arricao FROM phpvms_pireps WHERE pirepid = $pirep")" = KPHL ] || fail "the PIREP is not filed at KPHL"
+request POST flights/divert "$(divert_body "$older" KDCA)" "$session"
+expect_status 409
+expect_json .code flight_not_in_progress

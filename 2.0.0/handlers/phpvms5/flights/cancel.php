@@ -32,7 +32,10 @@ withFlightLock($database, $flight, function () use ($database, $pilotID, $flight
             if ($bids === array())
                 refuse(409, 'This flight has already been filed', 'flight_already_filed');
         }
-        if (!markFlight($database, $pilotID, $row['uuid'], 'cancelled', null))
+        $isMarked = $bidID === null
+            ? markFlight($database, $pilotID, $row['uuid'], 'cancelled', null)
+            : markBidFlights($database, $pilotID, $bidID, 'cancelled', null);
+        if (!$isMarked)
             error(500, 'The flight could not be cancelled');
         if ($bidID === null)
             $database->execute('DELETE FROM smartCARS3_OngoingFlights WHERE pilotID = ? AND uuid = ?', array($pilotID, $row['uuid']));
