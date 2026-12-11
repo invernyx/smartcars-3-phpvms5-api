@@ -27,7 +27,17 @@ else {
     $pirep['flightData'] = json_decode(gzdecode($flightData[0]['log']));
 }
 
-$pirep['flightLog'] = str_replace('*', '\n', $pirep['flightLog']);
-$pirep['flightLog'] = explode('\n', $pirep['flightLog']);
+if (is_array($pirep['flightData']) && $pirep['flightData'] !== array()) {
+    $pirep['flightLog'] = array();
+    foreach ($pirep['flightData'] as $event) {
+        $event = (array) $event;
+        $timestamp = isset($event['eventTimestamp']) && is_scalar($event['eventTimestamp']) ? (string) $event['eventTimestamp'] : '';
+        $message = isset($event['message']) && is_scalar($event['message']) ? (string) $event['message'] : '';
+        $pirep['flightLog'][] = $timestamp . ' - ' . $message;
+    }
+} else {
+    $pirep['flightLog'] = str_replace('*', '\n', $pirep['flightLog']);
+    $pirep['flightLog'] = explode('\n', $pirep['flightLog']);
+}
 echo(json_encode($pirep));
 ?>

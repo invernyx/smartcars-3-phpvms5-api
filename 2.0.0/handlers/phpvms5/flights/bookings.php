@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/../assets/units.php';
 
 $schedules = $database->fetch(
 'SELECT bids.bidid as bidID, schedules.code, schedules.flightnum AS number, schedules.flighttype AS type, schedules.depicao AS departureAirport, schedules.arricao AS arrivalAirport, schedules.route, schedules.aircraft,schedules.flightlevel AS flightLevel,schedules.deptime AS departureTime,schedules.arrtime AS arrivalTime,CAST(schedules.flighttime AS DECIMAL(4,2)) AS flightTime, schedules.distance, schedules.daysofweek AS daysOfWeek, schedules.notes FROM ' . dbPrefix . 'bids AS bids
@@ -58,6 +59,8 @@ foreach($schedules as $idx=>$schedule)
     $hours = floor($duration);
     $minutes = ($duration - $hours) * (5 / 3);
     $schedules[$idx]['flightTime'] = floatval($hours + $minutes);
+    $schedules[$idx]['distance'] = round(distanceToNm($schedules[$idx]['distance']), 1);
+    $schedules[$idx]['alternateAirport'] = null;
     // Aircraft
 
     $bidAircraft = $database->fetch('SELECT aircraftID FROM smartCARS3_BidAircraft WHERE bidID = ?', array($schedules[$idx]['bidID']));

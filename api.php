@@ -117,7 +117,7 @@ function assertData($source, $data)
                         $valid = true;
                     break;
                 case 'status':
-                    if (is_string($source[$name]) && preg_match('/accepted|pending|denied/mi', $source[$name]))
+                    if (is_string($source[$name]) && preg_match('/accepted|pending|rejected|denied/mi', $source[$name]))
                         $valid = true;
                     break;
                 case 'array':

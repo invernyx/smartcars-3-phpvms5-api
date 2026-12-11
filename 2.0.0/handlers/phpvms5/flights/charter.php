@@ -6,6 +6,7 @@ if($_SERVER['REQUEST_METHOD'] !== 'POST')
 }
 require_once __DIR__ . '/../assets/bids.php';
 require_once __DIR__ . '/../assets/config.php';
+require_once __DIR__ . '/../assets/units.php';
 
 // TODO: Rank/aircraft restriction applied here
 assertData($_POST, array(
@@ -115,7 +116,7 @@ array(
     'route' => implode(' ', $_POST['route']),
     'aircraft' => $_POST['aircraft'],
     'level' => $_POST['cruise'],
-    'distance' => $distance,
+    'distance' => nmToVaDistance($distance),
     'price' => $price,
     'type' => $_POST['type'],
     'deptime' => $_POST['departureTime'],
