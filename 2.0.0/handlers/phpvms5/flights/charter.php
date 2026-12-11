@@ -5,6 +5,7 @@ if($_SERVER['REQUEST_METHOD'] !== 'POST')
     exit;
 }
 require_once __DIR__ . '/../assets/bids.php';
+require_once __DIR__ . '/../assets/charter.php';
 require_once __DIR__ . '/../assets/config.php';
 require_once __DIR__ . '/../assets/units.php';
 
@@ -29,34 +30,11 @@ switch($_POST['type']) {
         refuse(400, 'Invalid type for type (expected `C` or `P` [Raw Type: `string`])', 'invalid_request');
 }
 
-function coordinatesToNM($latitudeFrom, $longitudeFrom, $latitudeTo, $longitudeTo, $earthRadius = 3443.92)
-{
-    // convert from degrees to radians
-    $latFrom = deg2rad($latitudeFrom);
-    $lonFrom = deg2rad($longitudeFrom);
-    $latTo = deg2rad($latitudeTo);
-    $lonTo = deg2rad($longitudeTo);
-  
-    $latDelta = $latTo - $latFrom;
-    $lonDelta = $lonTo - $lonFrom;
-  
-    $angle = 2 * asin(sqrt(pow(sin($latDelta / 2), 2) + cos($latFrom) * cos($latTo) * pow(sin($lonDelta / 2), 2)));
-    return $angle * $earthRadius;
-}
-
-$number = $_POST['number'];
-$flightNumber = $number;
-$airline = array();
-if(preg_match('/^[A-Za-z]{3}/', $number) && strlen($number) > 3)
-{
-    $flightNumber = substr($number, 3);
-    $airline = fetchBidRows($database, 'SELECT code FROM ' . dbPrefix . 'airlines WHERE code = ? AND enabled = 1', array(substr($number, 0, 3)));
-}
-if($airline === array())
-    $airline = fetchBidRows($database, 'SELECT code FROM ' . dbPrefix . 'airlines WHERE enabled = 1 ORDER BY id ASC LIMIT 1', array());
-if($airline === array())
+$charterNumber = charterFlightNumber($database, $_POST['number']);
+if($charterNumber === null)
     refuse(422, 'No airline is available for charter flights', 'invalid_request');
-$code = $airline[0]['code'];
+$code = $charterNumber['code'];
+$flightNumber = $charterNumber['flightnum'];
 
 $departure = fetchBidRows($database, 'SELECT lat, lng FROM ' . dbPrefix . 'airports WHERE icao = ?', array($_POST['departure']));
 if($departure === array())
@@ -88,26 +66,7 @@ $duration = ($arrTime - $depTime) / 3600;
 $hours = floor($duration);
 $minutes = ($duration - $hours) * 0.6;
 
-$isInserted = $database->execute('INSERT INTO ' . dbPrefix . 'schedules
-(code,
-flightnum,
-depicao,
-arricao,
-route,
-route_details,
-aircraft,
-flightlevel,
-distance,
-deptime,
-arrtime,
-flighttime,
-price,
-flighttype,
-timesflown,
-notes,
-enabled) VALUES
-(:code, :number, :dep, :arr, :route, "", :aircraft, :level, :distance, :deptime, :arrtime, :flighttime, :price, :type, 0, "smartCARS Charter Flight", 0)',
-array(
+$scheduleID = insertCharterSchedule($database, array(
     'code' => $code,
     'number' => $flightNumber,
     'dep' => $_POST['departure'],
@@ -120,12 +79,11 @@ array(
     'type' => $_POST['type'],
     'deptime' => $_POST['departureTime'],
     'arrtime' => $_POST['arrivalTime'],
-    'flighttime' => floatval($hours + $minutes)
+    'flighttime' => floatval($hours + $minutes),
+    'notes' => CHARTER_FLIGHT_NOTES
 ));
-
-if($isInserted !== true)
+if($scheduleID === false)
     error(500, 'The charter flight could not be saved');
-$scheduleID = intval($database->getLastInsertID('id'));
 
 $bidID = addBidLikeWebsite($database, $pilotID, $scheduleID);
 if(is_array($bidID))

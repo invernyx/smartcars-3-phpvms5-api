@@ -1,4 +1,5 @@
 <?php
+require_once(__DIR__ . '/../assets/charter.php');
 require_once(__DIR__ . '/../assets/client.php');
 require_once(__DIR__ . '/../assets/units.php');
 require_once(__DIR__ . '/../assets/flights.php');
@@ -39,7 +40,7 @@ $database->execute('DELETE FROM smartCARS3_OngoingFlights WHERE timestamp < DATE
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     error(405, 'POST request method expected, received a ' . $_SERVER['REQUEST_METHOD'] . ' request instead.');
 }
-assertData($_POST, array('timeRemaining' => 'float', 'latitude' => 'latitude', 'longitude' => 'longitude', 'heading' => 'heading', 'altitude' => 'integer', 'groundSpeed' => 'integer', 'distanceRemaining' => 'integer', 'route' => 'array', 'network' => 'network', 'aircraft' => 'integer'));
+assertData($_POST, array('timeRemaining' => 'float', 'latitude' => 'latitude', 'longitude' => 'longitude', 'heading' => 'heading', 'altitude' => 'integer', 'groundSpeed' => 'integer', 'distanceRemaining' => 'integer', 'route' => 'array', 'network' => 'network'));
 if ($_POST['distanceRemaining'] < 0) {
     refuse(400, 'Distance remaining must be above 0', 'invalid_request');
 }
@@ -52,25 +53,40 @@ if ($flight['row'] === null && $flight['bidID'] === null) {
     refuseUnnamedFlight($flight);
 }
 $row = $flight['row'];
+$isFreeFlight = $row !== null && $row['kind'] === 'free';
+if (!$isFreeFlight || isset($_POST['aircraft'])) {
+    assertData($_POST, array('aircraft' => 'integer'));
+}
 if ($row !== null && $row['state'] !== 'open') {
     exit;
 }
-if ($row !== null && $row['kind'] !== 'booked') {
-    refuse(404, 'There is no ongoing flight', 'no_active_flight');
-}
 $bidID = $flight['bidID'];
 
-$flightDetails = $database->fetch('SELECT ' . dbPrefix . 'schedules.code, ' . dbPrefix . 'schedules.flightnum, ' . dbPrefix . 'schedules.aircraft, ' . dbPrefix . 'schedules.depicao, ' . dbPrefix . 'schedules.arricao, ' . dbPrefix . 'schedules.deptime, ' . dbPrefix . 'schedules.arrtime FROM ' . dbPrefix . 'schedules INNER JOIN ' . dbPrefix . 'bids ON ' . dbPrefix . 'bids.pilotid = ? AND ' . dbPrefix . 'bids.bidid = ? WHERE ' . dbPrefix . 'schedules.id = ' . dbPrefix . 'bids.routeid', array($pilotID, $bidID));
-if ($flightDetails === null) {
-    error(500, 'The flight could not be checked');
-}
-if ($flightDetails === array()) {
-    if (filedPirepId($database, $pilotID, $bidID) !== null) {
-        exit;
+if ($isFreeFlight) {
+    $numbering = charterFlightNumber($database, $row['flightnum']);
+    $flightDetails = array(
+        'code' => $numbering === null ? '' : strtoupper($numbering['code']),
+        'flightnum' => $numbering === null ? $row['flightnum'] : strtoupper($numbering['flightnum']),
+        'depicao' => $row['depicao'],
+        'arricao' => $row['arricao'],
+        'deptime' => '',
+        'arrtime' => '',
+    );
+    $aircraft = isset($_POST['aircraft']) ? $_POST['aircraft'] : $row['aircraftID'];
+} else {
+    $flightDetails = $database->fetch('SELECT ' . dbPrefix . 'schedules.code, ' . dbPrefix . 'schedules.flightnum, ' . dbPrefix . 'schedules.aircraft, ' . dbPrefix . 'schedules.depicao, ' . dbPrefix . 'schedules.arricao, ' . dbPrefix . 'schedules.deptime, ' . dbPrefix . 'schedules.arrtime FROM ' . dbPrefix . 'schedules INNER JOIN ' . dbPrefix . 'bids ON ' . dbPrefix . 'bids.pilotid = ? AND ' . dbPrefix . 'bids.bidid = ? WHERE ' . dbPrefix . 'schedules.id = ' . dbPrefix . 'bids.routeid', array($pilotID, $bidID));
+    if ($flightDetails === null) {
+        error(500, 'The flight could not be checked');
     }
-    refuse(404, 'There is no ongoing flight', 'no_active_flight');
+    if ($flightDetails === array()) {
+        if (filedPirepId($database, $pilotID, $bidID) !== null) {
+            exit;
+        }
+        refuse(404, 'There is no ongoing flight', 'no_active_flight');
+    }
+    $flightDetails = $flightDetails[0];
+    $aircraft = $_POST['aircraft'];
 }
-$flightDetails = $flightDetails[0];
 
 $phase = isset($_POST['phase']) && is_string($_POST['phase']) ? strtolower(trim($_POST['phase'])) : '';
 if (isset($_POST['paused']) && $_POST['paused'] === true) {
@@ -80,7 +96,9 @@ if (isset($_POST['paused']) && $_POST['paused'] === true) {
 } else {
     // An empty, missing or unknown phase keeps the last one; phpVMS keeps one row per pilot, so only this flight's counts.
     $phaseDetail = '';
-    $lastPhase = $database->fetch('SELECT a.phasedetail FROM ' . dbPrefix . 'acarsdata a WHERE a.pilotid = ? AND EXISTS (SELECT 1 FROM smartCARS3_OngoingFlights o WHERE o.pilotID = ? AND o.bidID = ?)', array($pilotID, $pilotID, $bidID));
+    $lastPhase = $isFreeFlight
+        ? $database->fetch('SELECT a.phasedetail FROM ' . dbPrefix . 'acarsdata a WHERE a.pilotid = ? AND EXISTS (SELECT 1 FROM smartCARS3_OngoingFlights o WHERE o.pilotID = ? AND o.uuid = ?)', array($pilotID, $pilotID, $row['uuid']))
+        : $database->fetch('SELECT a.phasedetail FROM ' . dbPrefix . 'acarsdata a WHERE a.pilotid = ? AND EXISTS (SELECT 1 FROM smartCARS3_OngoingFlights o WHERE o.pilotID = ? AND o.bidID = ?)', array($pilotID, $pilotID, $bidID));
     if ($lastPhase === null) {
         error(500, 'The flight could not be checked');
     }
@@ -103,7 +121,7 @@ require_once('../core/common/ACARSData.class.php');
 $flightUpdate = ACARSData::UpdateFlightData($pilotID, array(
     'pilotid' => $pilotID,
     'flightnum' => $flightDetails['code'] . $flightDetails['flightnum'],
-    'aircraft' => $_POST['aircraft'],
+    'aircraft' => $aircraft,
     'lat' => $_POST['latitude'],
     'lng' => $_POST['longitude'],
     'heading' => $_POST['heading'],
@@ -125,7 +143,7 @@ if ($flightUpdate === false) {
     error(500, 'Failed updating flight data');
 }
 
-$database->execute('INSERT INTO smartCARS3_OngoingFlights (pilotID, bidID, uuid, heading, latitude, longitude) VALUES (?, ?, ?, ?, ?, ?)', array($pilotID, $bidID, $row === null ? null : $row['uuid'], $_POST['heading'], $_POST['latitude'], $_POST['longitude']));
+$database->execute('INSERT INTO smartCARS3_OngoingFlights (pilotID, bidID, uuid, heading, latitude, longitude) VALUES (?, ?, ?, ?, ?, ?)', array($pilotID, $bidID === null ? 0 : $bidID, $row === null ? null : $row['uuid'], $_POST['heading'], $_POST['latitude'], $_POST['longitude']));
 if ($row !== null) {
     touchFlight($database, $pilotID, $row['uuid']);
 }

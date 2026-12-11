@@ -1,9 +1,9 @@
 <?php
 require_once(__DIR__ . '/client.php');
+require_once(__DIR__ . '/locks.php');
 require_once(__DIR__ . '/units.php');
 
 define('FILED_FLIGHT_RETENTION_SECONDS', 7 * 24 * 3600);
-define('BID_LOCK_TIMEOUT_SECONDS', 10);
 
 function withBidLock(Database $database, $bidId, callable $work)
 {
@@ -12,8 +12,7 @@ function withBidLock(Database $database, $bidId, callable $work)
 
 function withModuleLock(Database $database, $name, $label, callable $work)
 {
-    // GET_LOCK names are server-wide, so the database name keeps two sites on one MySQL server apart.
-    $lockName = 'smartcars_' . substr(md5(dbName), 0, 8) . '_' . $name;
+    $lockName = moduleLockName($name);
     $lock = $database->fetch('SELECT GET_LOCK(?, ?) AS isObtained', array($lockName, BID_LOCK_TIMEOUT_SECONDS));
     if ($lock === null)
         error(500, 'The flight could not be locked');
@@ -257,11 +256,11 @@ function aircraftRefusal(Database $database, $aircraftId, $pilotRankLevel)
     if ($aircraft === null)
         error(500, 'The flight could not be checked');
     if ($aircraft === array())
-        return 'it does not exist';
+        return array('code' => 'aircraft_not_available', 'reason' => 'it does not exist');
     if (intval($aircraft[0]['enabled']) !== 1)
-        return 'it is disabled';
+        return array('code' => 'aircraft_not_available', 'reason' => 'it is disabled');
     if (Config::Get('RESTRICT_AIRCRAFT_RANKS') === true && intval($aircraft[0]['ranklevel']) > intval($pilotRankLevel))
-        return 'the pilot\'s rank does not allow it';
+        return array('code' => 'aircraft_not_allowed', 'reason' => 'the pilot\'s rank does not allow it');
     return null;
 }
 
@@ -281,7 +280,7 @@ function filedAircraftId(Database $database, $bidId, $sentAircraft, $scheduleAir
         return $sentAircraft;
     $bookedAircraft = bookedAircraftId($database, $bidId, $scheduleAircraft);
     if ($bookedAircraft !== $sentAircraft)
-        error_log('smartCARS: bid ' . intval($bidId) . ' files aircraft ' . $bookedAircraft . ' instead of ' . $sentAircraft . ': ' . $refusal);
+        error_log('smartCARS: bid ' . intval($bidId) . ' files aircraft ' . $bookedAircraft . ' instead of ' . $sentAircraft . ': ' . $refusal['reason']);
     return $bookedAircraft;
 }
 

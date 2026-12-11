@@ -8,7 +8,6 @@ require_once __DIR__ . '/../../assets/config.php';
 require_once __DIR__ . '/../../assets/flights.php';
 require_once __DIR__ . '/../../assets/placeholders.php';
 
-define('FREE_FLIGHT_NUMBER_MAX_LENGTH', 10);
 define('FREE_FLIGHT_DUPLICATE_SECONDS', 600);
 
 function freeStartInteger($value)
@@ -69,13 +68,11 @@ $arrival = $arrivalInput === null || trim($arrivalInput) === '' ? FREE_FLIGHT_AI
 if ($arrival === null)
     refuse(422, 'Unknown arrival airport', 'unknown_arrival_airport');
 
-if ($aircraftId !== $placeholders['aircraftID']) {
-    $aircraft = fetchBidRows($database, 'SELECT enabled, ranklevel FROM ' . dbPrefix . 'aircraft WHERE id = ?', array($aircraftId));
-    if ($aircraft === array() || intval($aircraft[0]['enabled']) !== 1)
-        refuse(409, 'Aircraft ' . $aircraftId . ' not found', 'aircraft_not_available');
-    if (Config::Get('RESTRICT_AIRCRAFT_RANKS') === true && intval($aircraft[0]['ranklevel']) > intval($pilot['ranklevel']))
-        refuse(409, 'Aircraft ' . $aircraftId . ' cannot be flown: the pilot\'s rank does not allow it', 'aircraft_not_allowed');
-}
+$aircraftRefusal = $aircraftId === $placeholders['aircraftID'] ? null : aircraftRefusal($database, $aircraftId, $pilot['ranklevel']);
+if ($aircraftRefusal !== null && $aircraftRefusal['code'] === 'aircraft_not_available')
+    refuse(409, 'Aircraft ' . $aircraftId . ' not found', 'aircraft_not_available');
+if ($aircraftRefusal !== null)
+    refuse(409, 'Aircraft ' . $aircraftId . ' cannot be flown: ' . $aircraftRefusal['reason'], $aircraftRefusal['code']);
 
 purgeFlights($database);
 

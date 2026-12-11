@@ -1,6 +1,6 @@
 <?php
 require_once(__DIR__ . '/bids.php');
-require_once(__DIR__ . '/filing.php');
+require_once(__DIR__ . '/locks.php');
 
 define('FREE_FLIGHT_AIRPORT', 'XXXX');
 define('FREE_FLIGHT_AIRPORT_NAME', 'Unknown / off-field');
@@ -8,17 +8,13 @@ define('FREE_FLIGHT_AIRCRAFT_REGISTRATION', 'SC-FREE');
 define('FREE_FLIGHT_AIRCRAFT_NAME', 'Unknown aircraft');
 define('FREE_FLIGHT_AIRCRAFT_ICAO', 'ZZZZ');
 define('FREE_FLIGHT_AIRPORT_MAX_LENGTH', 4);
-
-function freeFlightLockName($name)
-{
-    return 'smartcars_' . substr(md5(dbName), 0, 8) . '_' . $name;
-}
+define('FREE_FLIGHT_NUMBER_MAX_LENGTH', 10);
 
 // Answers true when the lock is held, false on a timeout, null when MySQL could not be asked.
 function lockFreeFlights(Database $database, $name)
 {
     try {
-        $lock = $database->fetch('SELECT GET_LOCK(?, ?) AS isObtained', array(freeFlightLockName($name), BID_LOCK_TIMEOUT_SECONDS));
+        $lock = $database->fetch('SELECT GET_LOCK(?, ?) AS isObtained', array(moduleLockName($name), BID_LOCK_TIMEOUT_SECONDS));
     } catch (Exception $e) {
         error_log('smartCARS: the ' . $name . ' lock could not be taken: ' . $e->getMessage());
         return null;
@@ -31,7 +27,7 @@ function lockFreeFlights(Database $database, $name)
 function unlockFreeFlights(Database $database, $name)
 {
     try {
-        $database->fetch('SELECT RELEASE_LOCK(?)', array(freeFlightLockName($name)));
+        $database->fetch('SELECT RELEASE_LOCK(?)', array(moduleLockName($name)));
     } catch (Exception $e) {
         error_log('smartCARS: the ' . $name . ' lock could not be released: ' . $e->getMessage());
     }

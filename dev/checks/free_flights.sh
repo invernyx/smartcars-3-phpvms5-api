@@ -203,3 +203,174 @@ free_start "{\"flightNumber\":\"VMS914\",\"departure\":\"KJFK\",\"arrival\":\"\"
 expect_status 200
 row=$(sql "SELECT arricao, aircraftID, route IS NULL FROM smartCARS3_Flights WHERE uuid = '$(printf '%s' "$BODY" | jq -r '.trackingID')'")
 [ "$row" = "$(printf 'XXXX\t%s\t1' "$placeholder_id")" ] || fail "unexpected flight row: $row"
+
+b64() {
+    printf '%s' "$1" | base64 | tr -d '\n'
+}
+
+free_update_body() {
+    jq -nc --arg uuid "$1" '{uuid: $uuid, timeRemaining: 0.5, latitude: 41.5, longitude: -72.0, heading: 45, altitude: 12000, groundSpeed: 300, distanceRemaining: 90, route: ["DCT"], phase: "cruise", network: "offline"}'
+}
+
+free_complete_body() {
+    jq -nc --arg uuid "$1" --argjson extra "${2:-{\}}" --arg log "$(b64 $'Boarding\nLanded')" --arg data "$(b64 '[{"event":"landed"}]')" \
+        '{uuid: $uuid, remainingLoad: 120, flightTime: 1.25, landingRate: -150, fuelUsed: 3500, route: ["DCT"], flightLog: $log, flightData: $data, comments: ""} + $extra'
+}
+
+free_flight_id() {
+    free_start "$1" "$2"
+    printf '%s' "$BODY" | jq -r '.trackingID'
+}
+
+temporary_schedules() {
+    sql "SELECT COUNT(*) FROM phpvms_schedules WHERE flighttype = 'H'"
+}
+
+sql "UPDATE phpvms_pireps SET submitdate = submitdate - INTERVAL 1 DAY"
+
+check "flights/update by uuid alone writes the ACARS row of a free flight from its row and stores the position"
+set_module_config "'freeFlights' => true"
+session=$(login 1 password)
+uuid=$(free_flight_id '{"flightNumber":"VMS950","departure":"KJFK","arrival":"KBOS"}' "$session")
+request POST flights/update "$(free_update_body "$uuid")" "$session"
+expect_status 200
+acars=$(sql "SELECT CONCAT(flightnum, ' ', depicao, ' ', arricao, ' ', phasedetail) FROM phpvms_acarsdata WHERE pilotid = 1")
+[ "$acars" = "VMS950 KJFK KBOS Cruise" ] || fail "unexpected ACARS row: $acars"
+[ "$(sql "SELECT COUNT(*) FROM smartCARS3_OngoingFlights WHERE pilotID = 1 AND uuid = '$uuid'")" = 1 ] || fail "the position is not stored with the uuid"
+
+check "flights/complete files a free flight under an enabled airline's code, at the arrival sent, as a charter of type H priced from the charter prices"
+set_module_config "'freeFlights' => true, 'charter' => array('pricePerPassenger' => 25)"
+session=$(login 1 password)
+sql "INSERT INTO phpvms_airlines (code, name, enabled) VALUES ('VMA', 'Second Airline', 1)"
+request POST flights/complete "$(free_complete_body "$uuid" '{"arrival":"kphl","flightNumber":"VMA123"}')" "$session"
+expect_status 200
+pirep_id=$(printf '%s' "$BODY" | jq -r '.pirepID')
+pirep=$(sql "SELECT code, flightnum, depicao, arricao, flighttype, price, \`load\`, gross FROM phpvms_pireps WHERE pirepid = '$pirep_id'")
+[ "$pirep" = "$(printf 'VMA\t123\tKJFK\tKPHL\tH\t25\t120\t3000')" ] || fail "unexpected PIREP: $pirep"
+[ "$(temporary_schedules)" = 0 ] || fail "a temporary schedule is left: $(sql "SELECT id, code, flightnum FROM phpvms_schedules WHERE flighttype = 'H'")"
+[ "$(sql "SELECT CONCAT(state, ' ', pirepID) FROM smartCARS3_Flights WHERE uuid = '$uuid'")" = "filed $pirep_id" ] || fail "the flight row is not filed"
+[ "$(sql "SELECT IFNULL(trackingID, 'NULL') FROM smartCARS3_PirepData WHERE pirepID = '$pirep_id'")" = "$uuid" ] || fail "the tracking id is not recorded"
+[ "$(sql "SELECT COUNT(*) FROM smartCARS3_OngoingFlights WHERE uuid = '$uuid'")" = 0 ] || fail "the positions were not removed"
+request GET "pireps/details?id=$pirep_id" "" "$session"
+expect_status 200
+expect_json '.locationData | length' 1
+
+check "a retried flights/complete of a free flight answers the same PIREP and files nothing more"
+request POST flights/complete "$(free_complete_body "$uuid" '{"arrival":"KPHL","flightNumber":"VMA123"}')" "$session"
+expect_status 200
+expect_json '.pirepID' "$pirep_id"
+[ "$(sql "SELECT COUNT(*) FROM phpvms_pireps WHERE code = 'VMA' AND flightnum = '123'")" = 1 ] || fail "a second PIREP was filed"
+
+check "flights/cancel of a filed free flight answers 409 flight_already_filed"
+request POST flights/cancel "{\"uuid\":\"$uuid\"}" "$session"
+expect_status 409
+expect_json '.code' flight_already_filed
+
+check "flights/update of a filed free flight answers 200 and changes nothing"
+request POST flights/update "$(free_update_body "$uuid")" "$session"
+expect_status 200
+[ "$(sql "SELECT COUNT(*) FROM smartCARS3_OngoingFlights WHERE uuid = '$uuid'")" = 0 ] || fail "a position was stored"
+
+check "a free flight number whose prefix is no enabled airline is split like a charter's, under the first enabled airline, at the start's arrival"
+set_module_config "'freeFlights' => true"
+session=$(login 1 password)
+uuid=$(free_flight_id '{"flightNumber":"ZZZ77","departure":"KJFK","arrival":"KBOS","aircraftID":1}' "$session")
+request POST flights/complete "$(free_complete_body "$uuid")" "$session"
+expect_status 200
+pirep_id=$(printf '%s' "$BODY" | jq -r '.pirepID')
+pirep=$(sql "SELECT code, flightnum, depicao, arricao, aircraft, flighttype, price FROM phpvms_pireps WHERE pirepid = '$pirep_id'")
+[ "$pirep" = "$(printf 'VMS\t77\tKJFK\tKBOS\t1\tH\t10')" ] || fail "unexpected PIREP: $pirep"
+[ "$(temporary_schedules)" = 0 ] || fail "a temporary schedule is left"
+
+check "flights/complete of a free flight with no arrival files it at XXXX with the placeholder aircraft"
+set_module_config "'freeFlights' => true"
+session=$(login 1 password)
+uuid=$(free_flight_id '{"flightNumber":"VMS951","departure":"KJFK"}' "$session")
+request POST flights/complete "$(free_complete_body "$uuid" '{"arrival":""}')" "$session"
+expect_status 200
+pirep_id=$(printf '%s' "$BODY" | jq -r '.pirepID')
+placeholder_id=$(sql "SELECT id FROM phpvms_aircraft WHERE registration = 'SC-FREE'")
+pirep=$(sql "SELECT code, flightnum, depicao, arricao, aircraft FROM phpvms_pireps WHERE pirepid = '$pirep_id'")
+[ "$pirep" = "$(printf 'VMS\t951\tKJFK\tXXXX\t%s' "$placeholder_id")" ] || fail "unexpected PIREP: $pirep"
+
+check "flights/complete of a free flight with an unknown arrival answers 422 unknown_arrival_airport and files nothing"
+set_module_config "'freeFlights' => true"
+session=$(login 1 password)
+uuid=$(free_flight_id '{"flightNumber":"VMS952","departure":"KJFK","arrival":"KBOS"}' "$session")
+for arrival in '"ZZZZ"' '"KLONG"' 7; do
+    request POST flights/complete "$(free_complete_body "$uuid" "{\"arrival\":$arrival}")" "$session"
+    expect_status 422
+    expect_json '.code' unknown_arrival_airport
+done
+[ "$(sql "SELECT COUNT(*) FROM phpvms_pireps WHERE flightnum = '952'")" = 0 ] || fail "a PIREP was filed"
+[ "$(sql "SELECT state FROM smartCARS3_Flights WHERE uuid = '$uuid'")" = open ] || fail "the flight row is no longer open"
+[ "$(temporary_schedules)" = 0 ] || fail "a temporary schedule is left"
+
+check "flights/complete keeps a free flight's number when the one sent is not 1 to 10 characters"
+request POST flights/complete "$(free_complete_body "$uuid" '{"flightNumber":"VMS12345678"}')" "$session"
+expect_status 200
+pirep_id=$(printf '%s' "$BODY" | jq -r '.pirepID')
+[ "$(sql "SELECT CONCAT(code, flightnum) FROM phpvms_pireps WHERE pirepid = '$pirep_id'")" = VMS952 ] || fail "unexpected flight number: $(sql "SELECT CONCAT(code, flightnum) FROM phpvms_pireps WHERE pirepid = '$pirep_id'")"
+
+check "a free flight numbered like a booked schedule keeps the pilot's bid on it after filing"
+set_module_config "'freeFlights' => true"
+session=$(login 1 password)
+bid=$(sql "INSERT INTO phpvms_bids (pilotid, routeid, dateadded) VALUES (1, 5, NOW()); SELECT LAST_INSERT_ID();")
+uuid=$(free_flight_id '{"flightNumber":"VMS500","departure":"KJFK","arrival":"KPHL"}' "$session")
+request POST flights/complete "$(free_complete_body "$uuid")" "$session"
+expect_status 200
+[ "$(sql "SELECT COUNT(*) FROM phpvms_bids WHERE bidid = $bid AND pilotid = 1 AND routeid = 5")" = 1 ] || fail "the bid on VMS500 was removed"
+[ "$(temporary_schedules)" = 0 ] || fail "a temporary schedule is left"
+[ "$(sql "SELECT COUNT(*) FROM phpvms_schedules WHERE id = 5")" = 1 ] || fail "the booked schedule was removed"
+
+check "flights/complete of a free flight removes its temporary schedule when the filing fails"
+set_module_config "'freeFlights' => true"
+session=$(login 1 password)
+uuid=$(free_flight_id '{"flightNumber":"VMS953","departure":"KJFK","arrival":"KBOS"}' "$session")
+sql "RENAME TABLE phpvms_bids TO phpvms_bids_off"
+request POST flights/complete "$(free_complete_body "$uuid")" "$session"
+sql "RENAME TABLE phpvms_bids_off TO phpvms_bids"
+[ "$(sql "SELECT COUNT(*) FROM phpvms_pireps WHERE flightnum = '953'")" = 0 ] || fail "a PIREP was filed"
+[ "$(temporary_schedules)" = 0 ] || fail "a temporary schedule is left"
+[ "$(sql "SELECT state FROM smartCARS3_Flights WHERE uuid = '$uuid'")" = open ] || fail "the flight row is no longer open"
+
+check "flights/cancel of an open free flight marks it cancelled, removes its positions, and a later complete answers 409 flight_not_in_progress"
+set_module_config "'freeFlights' => true"
+session=$(login 1 password)
+uuid=$(free_flight_id '{"flightNumber":"VMS954","departure":"KJFK","arrival":"KBOS"}' "$session")
+request POST flights/update "$(free_update_body "$uuid")" "$session"
+request POST flights/cancel "{\"uuid\":\"$uuid\"}" "$session"
+expect_status 200
+[ "$(sql "SELECT state FROM smartCARS3_Flights WHERE uuid = '$uuid'")" = cancelled ] || fail "the flight row is not cancelled"
+[ "$(sql "SELECT COUNT(*) FROM smartCARS3_OngoingFlights WHERE uuid = '$uuid'")" = 0 ] || fail "the positions were not removed"
+request POST flights/complete "$(free_complete_body "$uuid")" "$session"
+expect_status 409
+expect_json '.code' flight_not_in_progress
+
+check "flights/update and flights/complete of another pilot's free flight answer 404 no_active_flight"
+set_module_config "'freeFlights' => true"
+session=$(login 1 password)
+other_session=$(login 7 password)
+uuid=$(free_flight_id '{"flightNumber":"VMS955","departure":"KJFK","arrival":"KBOS"}' "$session")
+request POST flights/update "$(free_update_body "$uuid")" "$other_session"
+expect_status 404
+expect_json '.code' no_active_flight
+request POST flights/complete "$(free_complete_body "$uuid")" "$other_session"
+expect_status 404
+expect_json '.code' no_active_flight
+[ "$(sql "SELECT state FROM smartCARS3_Flights WHERE uuid = '$uuid'")" = open ] || fail "the flight row changed"
+
+check "a diverted free flight is filed at the diversion airport with its planned arrival kept and the pilot's diversion comment"
+set_module_config "'freeFlights' => true"
+session=$(login 1 password)
+uuid=$(free_flight_id '{"flightNumber":"VMS956","departure":"KJFK","arrival":"KBOS"}' "$session")
+request POST flights/divert "{\"uuid\":\"$uuid\",\"airport\":\"KDCA\"}" "$session"
+expect_status 200
+request POST flights/update "$(free_update_body "$uuid")" "$session"
+[ "$(sql "SELECT CONCAT(arricao, ' ', phasedetail) FROM phpvms_acarsdata WHERE pilotid = 1")" = "KDCA Diverted" ] || fail "unexpected ACARS row: $(sql "SELECT arricao, phasedetail FROM phpvms_acarsdata WHERE pilotid = 1")"
+request POST flights/complete "$(free_complete_body "$uuid")" "$session"
+expect_status 200
+pirep_id=$(printf '%s' "$BODY" | jq -r '.pirepID')
+[ "$(sql "SELECT arricao FROM phpvms_pireps WHERE pirepid = '$pirep_id'")" = KDCA ] || fail "the PIREP is not filed at the diversion airport"
+[ "$(sql "SELECT CONCAT(trackingID, ' ', plannedArrival) FROM smartCARS3_PirepData WHERE pirepID = '$pirep_id'")" = "$uuid KBOS" ] || fail "unexpected PIREP data: $(sql "SELECT trackingID, plannedArrival FROM smartCARS3_PirepData WHERE pirepID = '$pirep_id'")"
+[ "$(sql "SELECT comment FROM phpvms_pirepcomments WHERE pirepid = '$pirep_id'")" = "Diverted from KBOS to KDCA" ] || fail "the diversion comment is missing"

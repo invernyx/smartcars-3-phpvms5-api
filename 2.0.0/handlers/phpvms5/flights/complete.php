@@ -6,12 +6,66 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
 }
 assertData($_POST, array('remainingLoad' => 'int', 'flightTime' => 'double', 'landingRate' => 'int', 'fuelUsed' => 'float', 'route' => 'array', 'flightLog' => 'string', 'flightData' => 'string'));
 
+require_once(__DIR__ . '/../assets/charter.php');
+require_once(__DIR__ . '/../assets/config.php');
 require_once(__DIR__ . '/../assets/filing.php');
 require_once(__DIR__ . '/../assets/flights.php');
+require_once(__DIR__ . '/../assets/placeholders.php');
 require_once('../core/common/NavData.class.php');
 require_once('../core/common/ACARSData.class.php');
 
 define('PIREP_SOURCE_MAX_LENGTH', 25);
+define('FREE_FLIGHT_TYPE', 'H');
+define('FREE_FLIGHT_SCHEDULE_NOTES', 'smartCARS Free Flight');
+define('SCHEDULE_FLIGHT_LEVEL_MAX_LENGTH', 6);
+
+function decodedFiling(array $input)
+{
+    $flightLog = base64_decode($input['flightLog'], true);
+    if ($flightLog === false)
+        refuse(422, 'Invalid flight log', 'invalid_request');
+    $flightData = base64_decode($input['flightData'], true);
+    if ($flightData !== false)
+        $flightData = json_decode($flightData, true);
+    if (!is_array($flightData) || array_values($flightData) !== $flightData)
+        refuse(422, 'Invalid flight data', 'invalid_request');
+    return array($flightLog, $flightData);
+}
+
+function filedPirepData($pilotID, array $input, $flightLog, $flightType, $userAgent)
+{
+    return array(
+        'pilotid' => $pilotID,
+        'route' => implode(' ', $input['route']),
+        'flighttime' => sprintf('%01d:%02d', floor($input['flightTime']), round($input['flightTime'] * 60) % 60),
+        'landingrate' => round($input['landingRate']),
+        'submitdate' => date('Y-m-d H:i:s'),
+        'fuelused' => $input['fuelUsed'],
+        'source' => clientName($userAgent, PIREP_SOURCE_MAX_LENGTH),
+        'load' => filedLoad($input, $flightType, $userAgent),
+        'distance' => filedDistance($input),
+        'log' => implode('*', explode("\n", $flightLog)),
+        'comment' => isset($input['comments']) && is_string($input['comments']) ? $input['comments'] : ''
+    );
+}
+
+// Answers array(pirepID, isNewPirep).
+function filePirep(Database $database, $pilotID, array $data)
+{
+    PIREPData::$pirepid = null;
+    if (ACARSData::FilePIREP($pilotID, $data) === false)
+        error(500, 'Failed submitting PIREP');
+
+    // ACARSData::$pirepid is not used: FilePIREP reads DB::$insert_id after another query has changed it.
+    if (PIREPData::$pirepid !== null)
+        return array(intval(PIREPData::$pirepid), true);
+    // phpVMS took it for a duplicate of an earlier PIREP (PIREP_CHECK_DUPLICATE) and inserted nothing.
+    $earlier = fetchAfterFiling($database, 'SELECT pirepid FROM ' . dbPrefix . 'pireps WHERE pilotid=? AND code=? AND flightnum=? ORDER BY pirepid DESC LIMIT 1', array($pilotID, $data['code'], $data['flightnum']));
+    if ($earlier === null || $earlier === array())
+        error(500, 'Failed submitting PIREP');
+    // A duplicate answers the earlier PIREP, which keeps the values and flight data it was filed with.
+    return array(intval($earlier[0]['pirepid']), false);
+}
 
 function completeBookedFlight(Database $database, array $pilot, $pilotID, array $flight, array $input, $userAgent)
 {
@@ -42,54 +96,21 @@ function completeBookedFlight(Database $database, array $pilot, $pilotID, array 
             refuse(404, 'There is no ongoing flight', 'no_active_flight');
         $route = $route[0];
 
-        $flightLog = base64_decode($input['flightLog'], true);
-        if ($flightLog === false)
-            refuse(422, 'Invalid flight log', 'invalid_request');
-        $flightData = base64_decode($input['flightData'], true);
-        if ($flightData !== false)
-            $flightData = json_decode($flightData, true);
-        if (!is_array($flightData) || array_values($flightData) !== $flightData)
-            refuse(422, 'Invalid flight data', 'invalid_request');
+        list($flightLog, $flightData) = decodedFiling($input);
 
-        $data = array(
-            'pilotid' => $pilotID,
+        $data = array_merge(filedPirepData($pilotID, $input, $flightLog, $route['flighttype'], $userAgent), array(
             'code' => $route['code'],
             'flightnum' => $route['flightnum'],
             'depicao' => $route['depicao'],
             'arricao' => filedArrival($database, $row, $route['arricao']),
-            'route' => implode(' ', $input['route']),
             'aircraft' => filedAircraftId($database, $bidID, $input['aircraft'], $route['aircraft'], $pilot['ranklevel']),
-            'flighttime' => sprintf('%01d:%02d', floor($input['flightTime']), round($input['flightTime'] * 60) % 60),
-            'landingrate' => round($input['landingRate']),
-            'submitdate' => date('Y-m-d H:i:s'),
-            'fuelused' => $input['fuelUsed'],
-            'source' => clientName($userAgent, PIREP_SOURCE_MAX_LENGTH),
-            'load' => filedLoad($input, $route['flighttype'], $userAgent),
-            'distance' => filedDistance($input),
-            'log' => implode('*', explode("\n", $flightLog)),
-            'comment' => isset($input['comments']) && is_string($input['comments']) ? $input['comments'] : ''
-        );
+        ));
 
         $filedValues = filedFlightValues($input);
 
         // FilePIREP removes some bid of the pilot with the same code and flight number, not necessarily this one.
         $otherBids = otherBidsOnFlight($database, $pilotID, $bidID, $route['code'], $route['flightnum']);
-        PIREPData::$pirepid = null;
-        if (ACARSData::FilePIREP($pilotID, $data) === false)
-            error(500, 'Failed submitting PIREP');
-
-        // ACARSData::$pirepid is not used: FilePIREP reads DB::$insert_id after another query has changed it.
-        if (PIREPData::$pirepid !== null) {
-            $pirepID = intval(PIREPData::$pirepid);
-        } else {
-            // phpVMS took it for a duplicate of an earlier PIREP (PIREP_CHECK_DUPLICATE) and inserted nothing.
-            $earlier = fetchAfterFiling($database, 'SELECT pirepid FROM ' . dbPrefix . 'pireps WHERE pilotid=? AND code=? AND flightnum=? ORDER BY pirepid DESC LIMIT 1', array($pilotID, $route['code'], $route['flightnum']));
-            if ($earlier === null || $earlier === array())
-                error(500, 'Failed submitting PIREP');
-            $pirepID = intval($earlier[0]['pirepid']);
-        }
-        // A duplicate answers the earlier PIREP, which keeps the values and flight data it was filed with.
-        $isNewPirep = PIREPData::$pirepid !== null;
+        list($pirepID, $isNewPirep) = filePirep($database, $pilotID, $data);
         recordFiledFlight($database, $pilotID, $bidID, $pirepID);
         markBidFlights($database, $pilotID, $bidID, 'filed', $pirepID);
         $plannedArrival = strtoupper($route['arricao']);
@@ -111,7 +132,7 @@ function completeBookedFlight(Database $database, array $pilot, $pilotID, array 
 
         runModuleStatement($database, 'DELETE FROM smartCARS3_BidAircraft WHERE bidid=?', array($bidID));
 
-        if ($route['notes'] === 'smartCARS Charter Flight')
+        if ($route['notes'] === CHARTER_FLIGHT_NOTES)
             runModuleStatement($database, 'DELETE FROM ' . dbPrefix . 'schedules WHERE id=?', array($bids[0]['routeid']));
 
         if ($isNewPirep)
@@ -121,13 +142,154 @@ function completeBookedFlight(Database $database, array $pilot, $pilotID, array 
     });
 }
 
+function freeFlightRowAirport(Database $database, array $row, $column)
+{
+    $icao = freeFlightAirport($database, $row[$column]);
+    if ($icao !== null)
+        return $icao;
+    // phpVMS 5 asks an outside service for an airport it does not know, from inside the filing.
+    error_log('smartCARS: flight ' . $row['uuid'] . ' files ' . FREE_FLIGHT_AIRPORT . ' in place of ' . $row[$column] . ', which is no longer known');
+    return FREE_FLIGHT_AIRPORT;
+}
+
+function freeFlightFiledNumber(array $row, array $input)
+{
+    $sent = inputValue($input, 'flightNumber');
+    if ($sent === null)
+        return $row['flightnum'];
+    $number = is_string($sent) ? trim($sent) : '';
+    if ($number === '' || strlen($number) > FREE_FLIGHT_NUMBER_MAX_LENGTH) {
+        error_log('smartCARS: flight ' . $row['uuid'] . ' keeps its flight number, the filed one is not 1 to ' . FREE_FLIGHT_NUMBER_MAX_LENGTH . ' characters');
+        return $row['flightnum'];
+    }
+    return $number;
+}
+
+function filedFreeAircraftId(Database $database, array $row, array $input, $pilotRankLevel, $placeholderAircraftId)
+{
+    $aircraftId = $row['aircraftID'] === null ? intval($placeholderAircraftId) : intval($row['aircraftID']);
+    $sent = inputValue($input, 'aircraft');
+    if (!is_numeric($sent) || intval($sent) === $aircraftId)
+        return $aircraftId;
+    $refusal = aircraftRefusal($database, intval($sent), $pilotRankLevel);
+    if ($refusal === null)
+        return intval($sent);
+    error_log('smartCARS: flight ' . $row['uuid'] . ' keeps aircraft ' . $aircraftId . ' instead of ' . intval($sent) . ': ' . $refusal['reason']);
+    return $aircraftId;
+}
+
+function freeFlightDistance(Database $database, $departure, $arrival)
+{
+    $airports = fetchBidRows($database, 'SELECT icao, lat, lng FROM ' . dbPrefix . 'airports WHERE icao IN (?, ?)', array($departure, $arrival));
+    $positions = array();
+    foreach ($airports as $airport)
+        $positions[strtoupper($airport['icao'])] = $airport;
+    if (!isset($positions[$departure]) || !isset($positions[$arrival]))
+        return 0;
+    return nmToVaDistance(coordinatesToNM($positions[$departure]['lat'], $positions[$departure]['lng'], $positions[$arrival]['lat'], $positions[$arrival]['lng']));
+}
+
+function completeFreeFlight(Database $database, array $pilot, $pilotID, array $flight, array $input, $userAgent)
+{
+    // Called outside the flight lock: it takes its own lock when a placeholder is missing, and GET_LOCK never nests.
+    $placeholders = ensureFreeFlightPlaceholders($database, $isPlaceholderLockBusy);
+    if ($placeholders === false && $isPlaceholderLockBusy)
+        refuse(409, 'This flight is being filed, try again in a moment', 'flight_busy');
+    if ($placeholders === false)
+        error(500, 'The flight could not be checked');
+
+    return withFlightLock($database, $flight, function () use ($database, $pilot, $pilotID, $flight, $input, $userAgent, $placeholders) {
+        $row = lockedRequestedRow($database, $pilotID, $flight);
+        if ($row['state'] === 'filed' && $row['pirepID'] !== null)
+            return intval($row['pirepID']);
+        if ($row['state'] !== 'open')
+            refuse(409, 'This flight is not in progress', 'flight_not_in_progress');
+
+        list($flightLog, $flightData) = decodedFiling($input);
+
+        $arrivalInput = inputValue($input, 'arrival');
+        if ($arrivalInput === null || (is_string($arrivalInput) && trim($arrivalInput) === '')) {
+            $plannedArrival = freeFlightRowAirport($database, $row, 'arricao');
+        } else {
+            $plannedArrival = freeFlightAirport($database, $arrivalInput);
+            if ($plannedArrival === null)
+                refuse(422, 'Unknown arrival airport', 'unknown_arrival_airport');
+        }
+        $numbering = charterFlightNumber($database, freeFlightFiledNumber($row, $input));
+        if ($numbering === null)
+            refuse(422, 'No airline is available for free flights', 'invalid_request');
+        $code = strtoupper($numbering['code']);
+        $flightNumber = strtoupper($numbering['flightnum']);
+        $departure = freeFlightRowAirport($database, $row, 'depicao');
+        $arrival = filedArrival($database, $row, $plannedArrival);
+        $aircraftId = filedFreeAircraftId($database, $row, $input, $pilot['ranklevel'], $placeholders['aircraftID']);
+        $cruise = $row['cruise'] === null ? '' : (string) intval($row['cruise']);
+
+        $data = array_merge(filedPirepData($pilotID, $input, $flightLog, FREE_FLIGHT_TYPE, $userAgent), array(
+            'code' => $code,
+            'flightnum' => $flightNumber,
+            'depicao' => $departure,
+            'arricao' => $arrival,
+            'aircraft' => $aircraftId,
+        ));
+        $filedValues = filedFlightValues($input);
+
+        // phpVMS takes a PIREP's flight type and finances from the schedule with its code and number, so a disabled one stands in while it files.
+        $scheduleId = insertCharterSchedule($database, array(
+            'code' => $code,
+            'number' => $flightNumber,
+            'dep' => $departure,
+            'arr' => $arrival,
+            'route' => $data['route'],
+            'aircraft' => $aircraftId,
+            'level' => strlen($cruise) <= SCHEDULE_FLIGHT_LEVEL_MAX_LENGTH ? $cruise : '',
+            'distance' => freeFlightDistance($database, $departure, $arrival),
+            'price' => moduleConfig()['charter']['pricePerPassenger'],
+            'type' => FREE_FLIGHT_TYPE,
+            'deptime' => '',
+            'arrtime' => '',
+            'flighttime' => 0,
+            'notes' => FREE_FLIGHT_SCHEDULE_NOTES
+        ));
+        if ($scheduleId === false)
+            error(500, 'Failed submitting PIREP');
+        // A refusal or error exits without coming back here.
+        register_shutdown_function('removeCharterSchedule', $database, $scheduleId);
+
+        // FilePIREP removes some bid of the pilot with the same code and flight number.
+        $otherBids = otherBidsOnFlight($database, $pilotID, 0, $code, $flightNumber);
+        list($pirepID, $isNewPirep) = filePirep($database, $pilotID, $data);
+        removeCharterSchedule($database, $scheduleId);
+
+        markFlight($database, $pilotID, $row['uuid'], 'filed', $pirepID);
+        $isDiverted = $arrival !== $plannedArrival;
+        if ($isNewPirep) {
+            recordFiledFlightValues($database, $pilotID, $pirepID, $filedValues, $row['uuid'], $isDiverted ? $plannedArrival : null);
+            if ($isDiverted)
+                recordDiversionComment($database, $pilotID, $pirepID, $plannedArrival, $arrival);
+        }
+        restoreRemovedBids($database, $otherBids, $code, $flightNumber, $pirepID);
+
+        $locationData = fetchAfterFiling($database, 'SELECT heading, latitude, longitude FROM smartCARS3_OngoingFlights WHERE pilotID=? AND uuid=? ORDER BY timestamp DESC', array($pilotID, $row['uuid']));
+        if ($locationData === null) {
+            error_log('smartCARS: the locations of flight ' . $row['uuid'] . ' could not be read');
+            $locationData = array();
+        }
+        if ($isNewPirep)
+            runModuleStatement($database, 'INSERT INTO smartCARS3_FlightData (pilotID, pirepID, locations, log) VALUES (?, ?, ?, ?)', array($pilotID, $pirepID, gzencode(json_encode($locationData)), gzencode(json_encode($flightData))));
+        runModuleStatement($database, 'DELETE FROM smartCARS3_OngoingFlights WHERE pilotID=? AND uuid=?', array($pilotID, $row['uuid']));
+        return $pirepID;
+    });
+}
+
 $flight = requestedFlight($database, $pilotID, $_POST);
 if ($flight['row'] === null && $flight['bidID'] === null)
     refuseUnnamedFlight($flight);
 $userAgent = isset($_SERVER['HTTP_USER_AGENT']) ? $_SERVER['HTTP_USER_AGENT'] : null;
-if ($flight['row'] !== null && $flight['row']['kind'] !== 'booked')
-    refuse(404, 'There is no ongoing flight', 'no_active_flight');
-$pirepID = completeBookedFlight($database, $pilot, $pilotID, $flight, $_POST, $userAgent);
+if ($flight['row'] !== null && $flight['row']['kind'] === 'free')
+    $pirepID = completeFreeFlight($database, $pilot, $pilotID, $flight, $_POST, $userAgent);
+else
+    $pirepID = completeBookedFlight($database, $pilot, $pilotID, $flight, $_POST, $userAgent);
 
 $answer = array('pirepID' => $pirepID);
 $status = filedStatus($database, $pirepID);
