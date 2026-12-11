@@ -35,7 +35,7 @@ $pirepID = withBidLock($database, $bidID, function () use ($database, $pilotID, 
     $flightData = base64_decode($_POST['flightData'], true);
     if ($flightData !== false)
         $flightData = json_decode($flightData, true);
-    if (!is_array($flightData))
+    if (!is_array($flightData) || array_values($flightData) !== $flightData)
         refuse(422, 'Invalid flight data', 'invalid_request');
 
     $data = array(
@@ -71,6 +71,9 @@ $pirepID = withBidLock($database, $bidID, function () use ($database, $pilotID, 
         $pirepID = intval($earlier[0]['pirepid']);
     }
     recordFiledFlight($database, $pilotID, $bidID, $pirepID);
+    // FilePIREP removes some bid of the pilot with the same code and flight number, not necessarily this one.
+    runModuleStatement($database, 'DELETE FROM ' . dbPrefix . 'bids WHERE bidid=? AND pilotid=?', array($bidID, $pilotID));
+    runModuleStatement($database, 'UPDATE ' . dbPrefix . 'schedules SET bidid=0 WHERE id=? AND bidid=?', array($bids[0]['routeid'], $bidID));
 
     $locationData = $database->fetch('SELECT heading, latitude, longitude FROM smartCARS3_OngoingFlights WHERE pilotID=? AND bidID=? ORDER BY timestamp DESC', array($pilotID, $bidID));
     if ($locationData === null) {

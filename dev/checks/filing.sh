@@ -81,6 +81,11 @@ request POST flights/complete "$(complete_body "$bid2" "" "$(b64 'not json')")" 
 expect_status 422
 expect_json .code invalid_request
 
+check "flights/complete with flightData that is a JSON object is refused"
+request POST flights/complete "$(complete_body "$bid2" "" "$(b64 '{"a":1}')")" "$session"
+expect_status 422
+expect_json .code invalid_request
+
 check "flights/complete with a flightLog that is not base64 is refused"
 request POST flights/complete "$(complete_body "$bid2" '%%%not base64%%%')" "$session"
 expect_status 422
@@ -121,28 +126,29 @@ check "two flights/complete sent at once file one PIREP"
 sql "UPDATE phpvms_pireps SET submitdate = submitdate - INTERVAL 1 DAY"
 bid4=$(book 1 2)
 body=$(complete_body "$bid4")
+concurrent=$(mktemp -d)
 for n in 1 2; do
-    curl -s -o "/tmp/concurrent-$n" -w '%{http_code}' -X POST -H 'Content-Type: application/json' \
-        -H "Authorization: Bearer $session" --data "$body" "$MODULE_URL/flights/complete" > "/tmp/concurrent-$n.status" &
+    curl -s -o "$concurrent/$n" -w '%{http_code}' -X POST -H 'Content-Type: application/json' \
+        -H "Authorization: Bearer $session" --data "$body" "$MODULE_URL/flights/complete" > "$concurrent/$n.status" &
 done
 wait
 if [ "$(pirep_count 1 200)" != 2 ]; then
     fail "pilot 1 has $(pirep_count 1 200) VMS200 PIREPs, expected 2 (one per bid)"
 fi
-statuses="$(cat /tmp/concurrent-1.status) $(cat /tmp/concurrent-2.status)"
+statuses="$(cat "$concurrent/1.status") $(cat "$concurrent/2.status")"
 case "$statuses" in
     "200 200")
-        if [ "$(jq -r .pirepID /tmp/concurrent-1)" != "$(jq -r .pirepID /tmp/concurrent-2)" ]; then
-            fail "the two answers carry different PIREPs: $(cat /tmp/concurrent-1) $(cat /tmp/concurrent-2)"
+        if [ "$(jq -r .pirepID "$concurrent/1")" != "$(jq -r .pirepID "$concurrent/2")" ]; then
+            fail "the two answers carry different PIREPs: $(cat "$concurrent/1") $(cat "$concurrent/2")"
         fi
         ;;
     "200 409" | "409 200")
-        if ! grep -q flight_busy /tmp/concurrent-1 /tmp/concurrent-2; then
-            fail "the 409 is not flight_busy: $(cat /tmp/concurrent-1) $(cat /tmp/concurrent-2)"
+        if ! grep -q flight_busy "$concurrent/1" "$concurrent/2"; then
+            fail "the 409 is not flight_busy: $(cat "$concurrent/1") $(cat "$concurrent/2")"
         fi
         ;;
     *)
-        fail "unexpected statuses $statuses: $(cat /tmp/concurrent-1) $(cat /tmp/concurrent-2)"
+        fail "unexpected statuses $statuses: $(cat "$concurrent/1") $(cat "$concurrent/2")"
         ;;
 esac
 
@@ -156,4 +162,22 @@ if [ "$(printf '%s' "$BODY" | jq -r .pirepID)" = "$filed_pirep" ]; then
 fi
 if [ "$(pirep_count 1 100)" != 3 ]; then
     fail "pilot 1 has $(pirep_count 1 100) VMS100 PIREPs, expected 3"
+fi
+
+check "filing one of two bids on legs with the same flight number removes that bid, and a retry answers its PIREP"
+sql "UPDATE phpvms_pireps SET submitdate = submitdate - INTERVAL 1 DAY"
+sql "INSERT INTO phpvms_schedules (id, code, flightnum, depicao, arricao, route, route_details, aircraft, flightlevel, distance, deptime, arrtime, flighttime, daysofweek, price, flighttype, notes, enabled) VALUES (50, 'VMS', '100', 'KBOS', 'KJFK', '', '', '1', '24000', 163, '10:00', '11:15', 1.15, '0123456', 150, 'P', '', 1)"
+first_leg=$(book 1 1)
+second_leg=$(book 1 50)
+request POST flights/complete "$(complete_body "$second_leg")" "$session"
+expect_status 200
+leg_pirep=$(printf '%s' "$BODY" | jq -r .pirepID)
+if [ "$(sql "SELECT COUNT(*) FROM phpvms_bids WHERE bidid = $second_leg")" != 0 ]; then
+    fail "the filed bid $second_leg is still booked"
+fi
+request POST flights/complete "$(complete_body "$second_leg")" "$session"
+expect_status 200
+expect_json .pirepID "$leg_pirep"
+if [ "$(pirep_count 1 100)" != 4 ]; then
+    fail "pilot 1 has $(pirep_count 1 100) VMS100 PIREPs, expected 4"
 fi
