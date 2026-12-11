@@ -1,5 +1,5 @@
 <?php
-// smartCARS 1.0.3 API
+// smartCARS 2.0.0 API
 // Requires PHP 7.0 or later
 
 header('Content-type: application/json');
@@ -160,7 +160,7 @@ function assertData($source, $data)
 }
 
 if (count($requestURL) > 0) {
-    $defaultVersion = '1.0.3';
+    $defaultVersion = '2.0.0';
     $handler = $requestURL[0];
     if (!preg_match('/^[a-z0-9_]+$/', $handler) || !file_exists($defaultVersion . '/handlers/' . $handler . '/environment.php')) {
         error(404, 'The handler provided could not be found');

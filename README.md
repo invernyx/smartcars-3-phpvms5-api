@@ -24,7 +24,7 @@ The smartCARS 3 phpVMS 5 API uses "handlers", which represent the platforms it i
 For phpVMS 7 support, please go to the [phpVMS 7 repository](https://github.com/invernyx/smartcars-3-phpvms7-api) instead.
 
 ### Step 1
-Download the latest release zip (`smartcars-phpvms5-api-<version>.zip`) from the [releases page](https://github.com/invernyx/smartcars-3-phpvms5-api/releases). It holds `api.php`, `.htaccess`, `smartcars-config.sample.php`, `LICENSE`, this README and one version folder (`1.0.3`).
+Download the latest release zip (`smartcars-phpvms5-api-<version>.zip`) from the [releases page](https://github.com/invernyx/smartcars-3-phpvms5-api/releases). It holds `api.php`, `.htaccess`, `smartcars-config.sample.php`, `LICENSE`, this README and one version folder (`2.0.0`).
 
 ### Step 2
 Extract the contents of the release zip file to an empty folder which is in the same directory as your installation (a `core` folder should exist in this directory).
@@ -61,15 +61,17 @@ This URL will be the "Script URL" option in smartCARS 3 Central when managing yo
 ## Upgrading
 1. Copy the new release over the module folder: `api.php`, `.htaccess`, `smartcars-config.sample.php` and the new version folder.
 2. Charter prices: they now live in `smartcars-config.php` (see Installation, Step 2), not in `charter.php`. If you changed `$pricePerPassenger` or `$pricePerPound` in the old version folder's `flights/charter.php`, copy those values into `smartcars-config.php` now, before the next step.
-3. Delete the old version folder (`1.0.2` when upgrading to 1.0.3). The module answers with version 1.0.3; an old folder left behind is dead code on the server.
+3. Delete the old version folder (`1.0.2` when upgrading to 2.0.0). The module answers with version 2.0.0; an old folder left behind is dead code on the server.
 4. nginx only: add the `deny` blocks of Installation, Step 3.
 5. Open the handler URL (Installation, Step 4) to confirm the version. The module's tables are updated on the first smartCARS request after the upgrade (a sign-in, for example), not by the handler URL. If the database user cannot create or alter tables, that request answers `500` "The smartCARS tables could not be created or updated" and the cause is written to PHP's error log.
 
 ## Changelog
 
-### 1.0.3
+### 2.0.0
 
-Version 1.0.3 fixes security issues in the session handling and the bookings, makes bookings follow the website's own rules, and makes filing a flight safe to retry. A smartCARS client needs no change: apart from the refusals listed under "Changed behavior", every request and answer stays as it was. Tested on phpVMS 5.5.2 with PHP 7.0 and PHP 7.4 and MySQL 5.7. phpVMS 5.5.2 itself does not run on PHP 8 (its own pages stop with the fatal error `Undefined constant "OBJECT"`), so the module was not tested there.
+Version 2.0.0 fixes security issues in the session handling and the bookings, makes bookings follow the website's own rules, and makes filing a flight safe to retry. A smartCARS client needs no change: apart from the refusals listed under "Changed behavior", every request and answer stays as it was. Tested on phpVMS 5.5.2 with PHP 7.0 and PHP 7.4 and MySQL 5.7. phpVMS 5.5.2 itself does not run on PHP 8 (its own pages stop with the fatal error `Undefined constant "OBJECT"`), so the module was not tested there.
+
+The major version marks the PHP 7.0 floor and the stricter refusals; a smartCARS client still needs no change.
 
 **Upgrading**
 

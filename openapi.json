@@ -1,7 +1,7 @@
 {
     "openapi": "3.1.0",
     "info": {
-        "version": "1.0.3",
+        "version": "2.0.0",
         "title": "smartCARS 3 Public API"
     },
     "paths": {
@@ -2216,7 +2216,7 @@
                     },
                     "code": {
                         "type": "string",
-                        "description": "Set on the refusals added or changed in 1.0.3, see the Refusal schema"
+                        "description": "Set on the refusals added or changed in 2.0.0, see the Refusal schema"
                     }
                 }
             },
@@ -2503,7 +2503,7 @@
                 }
             },
             "Refusal": {
-                "description": "A refusal added or changed in 1.0.3: a readable message and a stable code",
+                "description": "A refusal added or changed in 2.0.0: a readable message and a stable code",
                 "type": "object",
                 "required": [
                     "message",
