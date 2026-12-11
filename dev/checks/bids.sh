@@ -1,0 +1,151 @@
+charter_body() {
+    jq -nc --arg number "$1" --arg departure "$2" --argjson aircraft "$3" \
+        '{number: $number, departure: $departure, arrival: "KBOS", route: ["DCT"], aircraft: $aircraft, cruise: 24000, type: "P", departureTime: "08:00", arrivalTime: "09:15"}'
+}
+
+bid_aircraft_rows() {
+    sql "SELECT CONCAT(bidID, ':', aircraftID) FROM smartCARS3_BidAircraft ORDER BY bidID"
+}
+
+pilot1=$(login 1 password)
+pilot7=$(login 7 password)
+
+check "book records the bid on the schedule as the website does"
+request POST flights/book '{"flightID":"1"}' "$pilot1"
+expect_status 200
+pilot1_bid=$(printf '%s' "$BODY" | jq -r '.bidID')
+if [ "$(sql 'SELECT bidid FROM phpvms_schedules WHERE id = 1')" != "$pilot1_bid" ]; then
+    fail "phpvms_schedules.bidid of schedule 1 is not $pilot1_bid"
+fi
+
+check "a schedule another pilot booked is refused while DISABLE_SCHED_ON_BID is on"
+request POST flights/book '{"flightID":"1"}' "$pilot7"
+expect_status 409
+expect_json .code flight_already_booked
+expect_json .message 'A different pilot has already booked this flight'
+set_config DISABLE_SCHED_ON_BID false
+request POST flights/book '{"flightID":"1"}' "$pilot7"
+expect_status 200
+pilot7_bid=$(printf '%s' "$BODY" | jq -r '.bidID')
+clear_config
+
+check "the pilot's own second booking of a schedule is refused"
+set_config DISABLE_SCHED_ON_BID false
+request POST flights/book '{"flightID":"1"}' "$pilot1"
+expect_status 409
+expect_json .code flight_already_booked
+expect_json .message 'You have already booked this flight'
+clear_config
+
+check "a disabled or unknown schedule, or an unknown aircraft, is refused"
+request POST flights/book '{"flightID":"3"}' "$pilot1"
+expect_status 404
+expect_json .message 'A flight with this ID could not be found'
+request POST flights/book '{"flightID":"99"}' "$pilot1"
+expect_status 404
+expect_json .message 'A flight with this ID could not be found'
+request POST flights/book '{"flightID":"2","aircraftID":99}' "$pilot1"
+expect_status 400
+expect_json .code invalid_request
+request POST flights/book '{"flightID":"2","aircraftID":2}' "$pilot1"
+expect_status 400
+expect_json .code invalid_request
+if [ "$(sql 'SELECT COUNT(*) FROM phpvms_bids WHERE routeid IN (2, 3, 99)')" != 0 ]; then
+    fail "a refused booking left a bid"
+fi
+
+check "a second booking is refused while DISABLE_BIDS_ON_BID is on"
+set_config DISABLE_BIDS_ON_BID true
+request POST flights/book '{"flightID":"2"}' "$pilot1"
+expect_status 409
+expect_json .code booking_limit
+expect_json .message 'You already have a booking'
+clear_config
+
+check "rebook acts only on the pilot's own bid and a known aircraft"
+before=$(bid_aircraft_rows)
+request POST flights/rebook "{\"bidID\":$pilot1_bid,\"aircraftID\":1}" "$pilot7"
+expect_status 404
+expect_json .code booking_not_found
+if [ "$(bid_aircraft_rows)" != "$before" ]; then
+    fail "smartCARS3_BidAircraft changed after another pilot's rebook"
+fi
+request POST flights/rebook "{\"bidID\":$pilot1_bid,\"aircraftID\":99}" "$pilot1"
+expect_status 400
+expect_json .code invalid_request
+request POST flights/rebook "{\"bidID\":$pilot1_bid,\"aircraftID\":1}" "$pilot1"
+expect_status 200
+expect_json .bidID "$pilot1_bid"
+if [ "$(bid_aircraft_rows)" != "$pilot1_bid:1" ]; then
+    fail "expected smartCARS3_BidAircraft to hold $pilot1_bid:1, got $(bid_aircraft_rows)"
+fi
+
+check "start acts only on the pilot's own bid"
+request POST flights/start "{\"bidID\":$pilot7_bid}" "$pilot1"
+expect_status 404
+expect_json .code booking_not_found
+request POST flights/start "{\"bidID\":$pilot1_bid}" "$pilot1"
+expect_status 200
+tracking_id=$(printf '%s' "$BODY" | jq -r '.trackingID')
+if ! printf '%s' "$tracking_id" | grep -Eq '^[0-9a-zA-Z]{12}$'; then
+    fail "trackingID is not 12 alphanumeric characters: $tracking_id"
+fi
+
+check "unbook removes the pilot's own bid and clears it on the schedule"
+request POST flights/unbook "{\"bidID\":$pilot7_bid}" "$pilot1"
+expect_status 404
+expect_json .code booking_not_found
+sql "UPDATE phpvms_schedules SET bidid = $pilot1_bid WHERE id = 1"
+request POST flights/unbook "{\"bidID\":$pilot1_bid}" "$pilot1"
+expect_status 200
+if [ "$(sql 'SELECT bidid FROM phpvms_schedules WHERE id = 1')" != 0 ]; then
+    fail "phpvms_schedules.bidid of schedule 1 is not 0"
+fi
+if [ "$(sql "SELECT COUNT(*) FROM phpvms_bids WHERE bidid = $pilot1_bid")" != 0 ]; then
+    fail "the bid row is still there"
+fi
+request POST flights/unbook "{\"bidID\":$pilot1_bid}" "$pilot1"
+expect_status 404
+expect_json .code booking_not_found
+
+check "charter files an unknown airline code under the VA's first airline"
+request POST flights/charter "$(charter_body ZZZ123 KJFK 1)" "$pilot1"
+expect_status 200
+charter_bid=$(printf '%s' "$BODY" | jq -r '.bidID')
+if [ "$(sql "SELECT COUNT(*) FROM phpvms_airlines WHERE code = 'ZZZ'")" != 0 ]; then
+    fail "charter created airline ZZZ"
+fi
+if [ "$(sql "SELECT CONCAT(s.code, ':', s.flightnum, ':', s.enabled) FROM phpvms_bids b JOIN phpvms_schedules s ON s.id = b.routeid WHERE b.bidid = '$charter_bid'")" != "VMS:123:0" ]; then
+    fail "the charter schedule is not VMS 123, disabled"
+fi
+
+check "charter keeps a known airline code and the price comes from the sample config"
+request POST flights/charter "$(charter_body VMS456 KJFK 1)" "$pilot7"
+expect_status 200
+charter_bid=$(printf '%s' "$BODY" | jq -r '.bidID')
+if [ "$(sql "SELECT CONCAT(s.code, ':', s.flightnum, ':', s.price) FROM phpvms_bids b JOIN phpvms_schedules s ON s.id = b.routeid WHERE b.bidid = '$charter_bid'")" != "VMS:456:10" ]; then
+    fail "the charter schedule is not VMS 456 at the sample's price of 10"
+fi
+
+check "charter refuses an unknown airport or aircraft and leaves no schedule"
+schedules_before=$(sql 'SELECT COUNT(*) FROM phpvms_schedules')
+request POST flights/charter "$(charter_body VMS457 ZZZZ 1)" "$pilot1"
+expect_status 422
+expect_json .code unknown_airport
+request POST flights/charter "$(charter_body VMS458 KJFK 99)" "$pilot1"
+expect_status 422
+expect_json .code invalid_request
+if [ "$(sql 'SELECT COUNT(*) FROM phpvms_schedules')" != "$schedules_before" ]; then
+    fail "a refused charter left a schedule"
+fi
+
+check "a charter the bid rules refuse leaves no schedule"
+schedules_before=$(sql 'SELECT COUNT(*) FROM phpvms_schedules')
+set_config DISABLE_BIDS_ON_BID true
+request POST flights/charter "$(charter_body VMS459 KJFK 1)" "$pilot1"
+expect_status 409
+expect_json .code booking_limit
+clear_config
+if [ "$(sql 'SELECT COUNT(*) FROM phpvms_schedules')" != "$schedules_before" ]; then
+    fail "the refused charter left its schedule"
+fi
