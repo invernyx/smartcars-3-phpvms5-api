@@ -70,6 +70,10 @@ function removeBidLikeWebsite(Database $database, $pilotId, $bidId, $routeId)
     if (SchedulesData::getBid($bidId))
         SchedulesData::removeBid($bidId);
     else
-        $database->execute('DELETE FROM ' . dbPrefix . 'bids WHERE bidid = ? AND pilotid = ?', array($bidId, $pilotId));
-    $database->execute('UPDATE ' . dbPrefix . 'schedules SET bidid = 0 WHERE id = ? AND bidid = ?', array($routeId, $bidId));
+        runModuleStatement($database, 'DELETE FROM ' . dbPrefix . 'bids WHERE bidid = ? AND pilotid = ?', array($bidId, $pilotId));
+    // removeBid reports no failure of its DELETE once its own UPDATE succeeded, so the row is checked instead.
+    $remaining = $database->fetch('SELECT bidid FROM ' . dbPrefix . 'bids WHERE bidid = ?', array($bidId));
+    if ($remaining !== array())
+        return false;
+    return runModuleStatement($database, 'UPDATE ' . dbPrefix . 'schedules SET bidid = 0 WHERE id = ? AND bidid = ?', array($routeId, $bidId));
 }

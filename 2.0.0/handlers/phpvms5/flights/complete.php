@@ -75,7 +75,7 @@ $pirepID = withBidLock($database, $bidID, function () use ($database, $pilotID, 
     recordFiledFlight($database, $pilotID, $bidID, $pirepID);
     runModuleStatement($database, 'DELETE FROM ' . dbPrefix . 'bids WHERE bidid=? AND pilotid=?', array($bidID, $pilotID));
     runModuleStatement($database, 'UPDATE ' . dbPrefix . 'schedules SET bidid=0 WHERE id=? AND bidid=?', array($bids[0]['routeid'], $bidID));
-    restoreRemovedBids($database, $otherBids);
+    restoreRemovedBids($database, $otherBids, $route['code'], $route['flightnum'], $pirepID);
 
     $locationData = fetchAfterFiling($database, 'SELECT heading, latitude, longitude FROM smartCARS3_OngoingFlights WHERE pilotID=? AND bidID=? ORDER BY timestamp DESC', array($pilotID, $bidID));
     if ($locationData === null) {

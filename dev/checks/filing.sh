@@ -208,6 +208,23 @@ kill "$lock_holder" 2> /dev/null
 wait "$lock_holder" 2> /dev/null
 sql "DELETE FROM phpvms_bids WHERE bidid = $busy_bid"
 
+check "a bid another filing removed while failing to record it is not restored"
+sql "UPDATE phpvms_pireps SET submitdate = submitdate - INTERVAL 1 DAY"
+sql "DELETE FROM phpvms_bids WHERE pilotid = 1"
+raced_first_leg=$(book 1 1)
+raced_second_leg=$(book 1 50)
+pirep_columns='pilotid, code, flightnum, depicao, arricao, route, route_details, aircraft, flighttime, flighttime_stamp, distance, landingrate, submitdate, modifieddate, accepted, log, `load`, fuelused, price, pilotpay, expenses, expenselist, revenue, source, exported, rawdata'
+pirep_copy='pilotid, code, flightnum, depicao, arricao, route, route_details, aircraft, flighttime, flighttime_stamp, distance, landingrate, NOW(), NOW(), accepted, log, `load`, fuelused, price, pilotpay, expenses, expenselist, revenue, source, exported, rawdata'
+sql "CREATE TRIGGER smartcars_check_race_pirep AFTER INSERT ON smartCARS3_FiledFlights FOR EACH ROW INSERT INTO phpvms_pireps ($pirep_columns) SELECT $pirep_copy FROM phpvms_pireps WHERE pirepid = 1"
+sql "CREATE TRIGGER smartcars_check_race_bid AFTER INSERT ON smartCARS3_FiledFlights FOR EACH ROW DELETE FROM phpvms_bids WHERE bidid = $raced_first_leg"
+request POST flights/complete "$(complete_body "$raced_second_leg")" "$session"
+sql "DROP TRIGGER smartcars_check_race_bid"
+sql "DROP TRIGGER smartcars_check_race_pirep"
+expect_status 200
+if [ "$(sql "SELECT COUNT(*) FROM phpvms_bids WHERE bidid = $raced_first_leg")" != 0 ]; then
+    fail "the bid $raced_first_leg filed by the other request was booked again"
+fi
+
 check "a database error after the PIREP is filed still answers the PIREP"
 sql "UPDATE phpvms_pireps SET submitdate = submitdate - INTERVAL 1 DAY"
 sql "DELETE FROM phpvms_bids WHERE pilotid = 1"

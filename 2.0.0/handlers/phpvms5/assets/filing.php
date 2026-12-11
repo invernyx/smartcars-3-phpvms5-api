@@ -59,7 +59,7 @@ function fetchAfterFiling(Database $database, $query, $parameters)
     }
 }
 
-function restoreRemovedBids(Database $database, array $bids)
+function restoreRemovedBids(Database $database, array $bids, $code, $flightNumber, $pirepId)
 {
     foreach ($bids as $bid) {
         $remaining = fetchAfterFiling($database, 'SELECT bidid FROM ' . dbPrefix . 'bids WHERE bidid = ?', array($bid['bidid']));
@@ -77,6 +77,16 @@ function restoreRemovedBids(Database $database, array $bids)
         }
         if ($filed !== array())
             continue;
+        // A complete of that bid whose filing record failed leaves only its PIREP, filed after the bid was booked.
+        $laterPireps = fetchAfterFiling($database, 'SELECT pirepid FROM ' . dbPrefix . 'pireps WHERE pilotid = ? AND code = ? AND flightnum = ? AND pirepid <> ? AND submitdate >= ? LIMIT 1', array($bid['pilotid'], $code, $flightNumber, $pirepId, $bid['dateadded']));
+        if ($laterPireps === null) {
+            error_log('smartCARS: bid ' . $bid['bidid'] . ' was not restored: the PIREPs of its flight could not be checked');
+            continue;
+        }
+        if ($laterPireps !== array()) {
+            error_log('smartCARS: bid ' . $bid['bidid'] . ' was not restored: a PIREP of its flight was filed after it was booked');
+            continue;
+        }
         runModuleStatement($database, 'INSERT INTO ' . dbPrefix . 'bids (bidid, pilotid, routeid, dateadded) VALUES (?, ?, ?, ?)', array($bid['bidid'], $bid['pilotid'], $bid['routeid'], $bid['dateadded']));
         runModuleStatement($database, 'UPDATE ' . dbPrefix . 'schedules SET bidid = ? WHERE id = ? AND bidid = 0', array($bid['bidid'], $bid['routeid']));
     }

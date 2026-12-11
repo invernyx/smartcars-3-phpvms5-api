@@ -215,3 +215,40 @@ if [ "$(sql 'SELECT bidid FROM phpvms_schedules WHERE id = 1')" != 0 ]; then
     fail "schedule 1 is still marked as booked"
 fi
 sql "DROP TABLE smartCARS3_Schema"
+
+check "rebook answers booking_failed when the aircraft cannot be stored"
+request POST flights/book '{"flightID":"2"}' "$pilot1"
+expect_status 200
+rebook_bid=$(printf '%s' "$BODY" | jq -r '.bidID')
+sql "CREATE TRIGGER smartcars_check_refuse_bid_aircraft BEFORE INSERT ON smartCARS3_BidAircraft FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'refused by the check'"
+request POST flights/rebook "{\"bidID\":$rebook_bid,\"aircraftID\":1}" "$pilot1"
+sql "DROP TRIGGER smartcars_check_refuse_bid_aircraft"
+expect_status 500
+expect_json .code booking_failed
+expect_json .message 'The booking could not be saved'
+
+check "book still answers booking_failed when the bid cannot be removed after the aircraft failed"
+sql "DELETE FROM phpvms_bids"
+sql "UPDATE phpvms_schedules SET bidid = 0"
+sql "CREATE TRIGGER smartcars_check_refuse_bid_aircraft BEFORE INSERT ON smartCARS3_BidAircraft FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'refused by the check'"
+sql "CREATE TRIGGER smartcars_check_refuse_bid_delete BEFORE DELETE ON phpvms_bids FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'refused by the check'"
+request POST flights/book '{"flightID":"1","aircraftID":1}' "$pilot1"
+sql "DROP TRIGGER smartcars_check_refuse_bid_delete"
+sql "DROP TRIGGER smartcars_check_refuse_bid_aircraft"
+expect_status 500
+expect_json .code booking_failed
+expect_json .message 'The booking could not be saved'
+
+check "unbook answers 500 and keeps the charter schedule when the bid cannot be removed"
+request POST flights/charter "$(charter_body VMS461 KJFK 1)" "$pilot1"
+expect_status 200
+charter_bid=$(printf '%s' "$BODY" | jq -r '.bidID')
+charter_schedule=$(sql "SELECT routeid FROM phpvms_bids WHERE bidid = '$charter_bid'")
+sql "CREATE TRIGGER smartcars_check_refuse_bid_delete BEFORE DELETE ON phpvms_bids FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'refused by the check'"
+request POST flights/unbook "{\"bidID\":$charter_bid}" "$pilot1"
+sql "DROP TRIGGER smartcars_check_refuse_bid_delete"
+expect_status 500
+expect_json .message 'The booking could not be removed'
+if [ "$(sql "SELECT COUNT(*) FROM phpvms_schedules WHERE id = '$charter_schedule'")" != 1 ]; then
+    fail "the charter schedule was deleted while its bid stayed"
+fi

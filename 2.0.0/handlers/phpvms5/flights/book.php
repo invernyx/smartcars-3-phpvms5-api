@@ -32,7 +32,8 @@ if(is_array($bidid))
 // A bid id handed out again after a MySQL restart may still have an aircraft row from an earlier bid.
 if($aircraftID !== null && !runModuleStatement($database, 'REPLACE INTO smartCARS3_BidAircraft (bidID, aircraftID) VALUES (?, ?)', array($bidid, $aircraftID)))
 {
-    removeBidLikeWebsite($database, $pilotID, $bidid, $scheduleID);
+    if(!removeBidLikeWebsite($database, $pilotID, $bidid, $scheduleID))
+        error_log('smartCARS: bid ' . $bidid . ' could not be removed after its aircraft could not be stored');
     refuse(500, 'The booking could not be saved', 'booking_failed');
 }
 

@@ -11,7 +11,8 @@ assertData($_POST, array('bidID'=>'int'));
 $bid = requirePilotBid($database, $pilotID, $_POST['bidID']);
 $bidID = intval($bid['bidid']);
 
-removeBidLikeWebsite($database, $pilotID, $bidID, $bid['routeid']);
+if(!removeBidLikeWebsite($database, $pilotID, $bidID, $bid['routeid']))
+    error(500, 'The booking could not be removed');
 
 $database->execute('DELETE FROM ' . dbPrefix . 'schedules WHERE id = ? AND enabled = 0 AND notes = "smartCARS Charter Flight"', array($bid['routeid']));
 $database->execute('DELETE FROM smartCARS3_BidAircraft WHERE bidID = ?', array($bidID));

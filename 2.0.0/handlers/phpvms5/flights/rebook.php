@@ -10,6 +10,7 @@ assertData($_POST, array('bidID' => 'integer', 'aircraftID' => 'integer'));
 $bid = requirePilotBid($database, $pilotID, $_POST['bidID']);
 requireEnabledAircraft($database, intval($_POST['aircraftID']), 400);
 
-$database->execute('REPLACE INTO smartCARS3_BidAircraft (bidID, aircraftID) VALUES (?, ?)', array($bid['bidid'], intval($_POST['aircraftID'])));
+if(!runModuleStatement($database, 'REPLACE INTO smartCARS3_BidAircraft (bidID, aircraftID) VALUES (?, ?)', array($bid['bidid'], intval($_POST['aircraftID']))))
+    refuse(500, 'The booking could not be saved', 'booking_failed');
 echo(json_encode(array('bidID'=>intval($bid['bidid']))));
 ?>

@@ -438,6 +438,17 @@
                                 }
                             }
                         }
+                    },
+                    "500": {
+                        "description": "500 - The chosen aircraft could not be stored (`booking_failed`)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "$ref": "#/components/schemas/Refusal"
+                                }
+                            }
+                        }
                     }
                 }
             }
