@@ -3,11 +3,16 @@
 // Schema
 // ---------------------------------------------------------------------------
 
-define('MODULE_SCHEMA_VERSION', 2);
+define('MODULE_SCHEMA_VERSION', 3);
 
 function runModuleStatement(Database $database, $statement, $parameters = array())
 {
-    $result = $database->execute($statement, $parameters);
+    // Database::execute prepares outside its try, so a statement the server rejects throws instead of answering an exception.
+    try {
+        $result = $database->execute($statement, $parameters);
+    } catch (Exception $e) {
+        $result = $e;
+    }
     if ($result instanceof Exception)
         error_log('smartCARS: ' . $statement . ' failed: ' . $result->getMessage());
     return $result === true;
@@ -27,6 +32,21 @@ function addModuleColumn(Database $database, $table, $column, $definition)
         return true;
     // A request migrating at the same time may have added it first.
     return moduleColumnExists($database, $table, $column);
+}
+
+function moduleIndexExists(Database $database, $table, $index)
+{
+    $indexes = $database->fetch('SELECT INDEX_NAME FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND INDEX_NAME = ?', array($table, $index));
+    return $indexes !== null && $indexes !== array();
+}
+
+function addModuleIndex(Database $database, $table, $index, $columns)
+{
+    if (moduleIndexExists($database, $table, $index))
+        return true;
+    if (runModuleStatement($database, 'ALTER TABLE ' . $table . ' ADD INDEX ' . $index . ' (' . $columns . ')'))
+        return true;
+    return moduleIndexExists($database, $table, $index);
 }
 
 function moduleSchemaVersion(Database $database)
@@ -62,6 +82,9 @@ function migrateModuleSchema(Database $database)
     if (!addModuleColumn($database, 'smartCARS3_Sessions', 'isHashed', 'TINYINT NOT NULL DEFAULT 0'))
         return false;
     if (!addModuleColumn($database, 'smartCARS3_Sessions', 'saltFingerprint', 'CHAR(64) NULL'))
+        return false;
+    // A prefix keeps the key within 767 bytes on a 1.0.2 table, whose sessionID is varchar(256); a stored hash is 64 characters.
+    if (!addModuleIndex($database, 'smartCARS3_Sessions', 'sessionLookup', 'sessionID(64)'))
         return false;
 
     if (!runModuleStatement($database, 'DELETE FROM smartCARS3_Schema'))
@@ -122,7 +145,8 @@ function findSessionPilot(Database $database, $token)
     try {
         return sessionPilot($database, $token);
     } catch (Exception $e) {
-        return null;
+        error_log('smartCARS: the session could not be checked: ' . $e->getMessage());
+        error(500, 'The session could not be checked');
     }
 }
 
@@ -134,14 +158,16 @@ function sessionPilot(Database $database, $token)
         array(time(), $tokenHash, $token)
     );
     if ($sessions === null)
-        return null;
+        error(500, 'The session could not be checked');
     foreach ($sessions as $session) {
         $isHashed = intval($session['isHashed']) === 1;
         // The column's collation ignores case, so the exact match is made here.
         if (!hash_equals($isHashed ? $tokenHash : $token, (string) $session['sessionID']))
             continue;
         $pilots = $database->fetch('SELECT * FROM ' . dbPrefix . 'pilots WHERE pilotid = ?', array($session['pilotID']));
-        if ($pilots === null || $pilots === array())
+        if ($pilots === null)
+            error(500, 'The session could not be checked');
+        if ($pilots === array())
             continue;
         $pilot = $pilots[0];
         if ($isHashed && !hash_equals(saltFingerprint($pilot), (string) $session['saltFingerprint']))

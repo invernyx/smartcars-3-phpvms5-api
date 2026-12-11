@@ -37,7 +37,11 @@ if [ "$(sql "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA =
     fail "smartCARS3_Sessions does not exist after the first request"
 fi
 
-check "every module table exists after the first request, at schema version 2"
+session_lookup_index() {
+    sql "SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'smartCARS3_Sessions' AND INDEX_NAME = 'sessionLookup' AND COLUMN_NAME = 'sessionID' AND SEQ_IN_INDEX = 1"
+}
+
+check "every module table exists after the first request, at schema version 3"
 if [ "$(sql "SELECT CHARACTER_MAXIMUM_LENGTH FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'smartCARS3_Sessions' AND COLUMN_NAME = 'sessionID'")" != 191 ]; then
     fail "a new smartCARS3_Sessions.sessionID is not varchar(191)"
 fi
@@ -46,8 +50,11 @@ for table in Schema Sessions OngoingFlights FlightData BidAircraft LoginAttempts
         fail "smartCARS3_$table does not exist"
     fi
 done
-if [ "$(sql 'SELECT version FROM smartCARS3_Schema' 2>/dev/null)" != 2 ]; then
-    fail "smartCARS3_Schema does not hold version 2"
+if [ "$(sql 'SELECT version FROM smartCARS3_Schema' 2>/dev/null)" != 3 ]; then
+    fail "smartCARS3_Schema does not hold version 3"
+fi
+if [ "$(session_lookup_index)" != 1 ]; then
+    fail "a new smartCARS3_Sessions has no sessionLookup index on sessionID"
 fi
 
 check "a 1.0.2 sessions table gains the new columns and keeps its rows"
@@ -63,6 +70,9 @@ if [ "$(sql "SELECT CONCAT(isHashed, ':', IFNULL(saltFingerprint, 'null')) FROM 
 fi
 if [ "$(sql "SELECT CHARACTER_MAXIMUM_LENGTH FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'smartCARS3_Sessions' AND COLUMN_NAME = 'sessionID'")" != 256 ]; then
     fail "an existing smartCARS3_Sessions.sessionID was resized"
+fi
+if [ "$(session_lookup_index)" != 1 ]; then
+    fail "an existing smartCARS3_Sessions gained no sessionLookup index on sessionID"
 fi
 
 check "a request without an Authorization header is refused"
@@ -219,3 +229,14 @@ site_request GET 1.0.3/handlers/phpvms5/pilot/statistics.php
 expect_status 403
 site_request GET smartcars-config.php
 expect_status 403
+
+check "a database error while checking the session answers 500, not 401"
+session=$(login 1 password)
+sql "ALTER TABLE smartCARS3_Sessions DROP COLUMN saltFingerprint"
+request GET pilot/statistics "" "$session"
+expect_status 500
+expect_json .message 'The session could not be checked'
+request POST pilot/resume "$(jq -nc --arg session "$session" '{session: $session}')"
+expect_status 500
+expect_json .message 'The session could not be checked'
+sql "DROP TABLE smartCARS3_Schema"
