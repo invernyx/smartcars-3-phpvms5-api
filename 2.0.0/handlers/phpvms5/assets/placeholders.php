@@ -89,3 +89,9 @@ function freeFlightAirport(Database $database, $ident)
     $rows = fetchBidRows($database, 'SELECT icao FROM ' . dbPrefix . 'airports WHERE icao = ?', array($ident));
     return $rows === array() ? null : strtoupper($rows[0]['icao']);
 }
+
+// phpVMS 5 tables are often latin1, so a number outside printable ASCII could never be filed.
+function isFreeFlightNumber($number)
+{
+    return is_string($number) && $number !== '' && strlen($number) <= FREE_FLIGHT_NUMBER_MAX_LENGTH && preg_match('/\A[\x20-\x7E]+\z/', $number) === 1;
+}

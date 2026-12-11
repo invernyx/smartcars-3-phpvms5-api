@@ -447,6 +447,8 @@ set_module_config "'freeFlights' => true"
 session=$(login 1 password)
 bid=$(sql "INSERT INTO phpvms_bids (pilotid, routeid, dateadded) VALUES (1, 8, NOW()); SELECT LAST_INSERT_ID();")
 uuid=$(free_flight_id '{"flightNumber":"VMS800","departure":"KPHL","arrival":"KBOS"}' "$session")
+# Positions are keyed by second, pilot and bid, and every free flight has bid 0: an earlier check's position in the same second would collide.
+sql "DELETE FROM smartCARS3_OngoingFlights WHERE pilotID = 1"
 request POST flights/update "$(free_update_body "$uuid")" "$session"
 pirep_data_before=$(sql "SELECT COUNT(*) FROM smartCARS3_PirepData")
 fail_pirep_inserts
@@ -463,3 +465,19 @@ expect_status 200
 pirep_id=$(printf '%s' "$BODY" | jq -r '.pirepID')
 [ "$(sql "SELECT CONCAT(pilotid, ' ', code, flightnum) FROM phpvms_pireps WHERE pirepid = '$pirep_id'")" = "1 VMS800" ] || fail "the retry did not file the flight"
 [ "$(sql "SELECT COUNT(*) FROM phpvms_bids WHERE bidid = $bid")" = 1 ] || fail "the bid on VMS800 was removed by the retry"
+
+check "flights/free/start refuses a flight number that is not printable ASCII, and flights/complete keeps the start's number for one"
+set_module_config "'freeFlights' => true"
+session=$(login 1 password)
+rows_before=$(sql "SELECT COUNT(*) FROM smartCARS3_Flights")
+free_start "$(jq -nc '{flightNumber: "ZZ\u4e2d1", departure: "KJFK", arrival: "KBOS"}')" "$session"
+expect_status 422
+expect_json '.code' invalid_request
+free_start "$(jq -nc '{flightNumber: "VMS9\u00e91", departure: "KJFK", arrival: "KBOS"}')" "$session"
+expect_status 422
+expect_json '.code' invalid_request
+[ "$(sql "SELECT COUNT(*) FROM smartCARS3_Flights")" = "$rows_before" ] || fail "a refused start wrote a flight row"
+uuid=$(free_flight_id '{"flightNumber":"VMS961","departure":"KJFK","arrival":"KBOS"}' "$session")
+request POST flights/complete "$(free_complete_body "$uuid" "$(jq -nc '{flightNumber: "ZZ\u4e2d1"}')")" "$session"
+expect_status 200
+[ "$(sql "SELECT CONCAT(code, flightnum) FROM phpvms_pireps WHERE pirepid = '$(printf '%s' "$BODY" | jq -r '.pirepID')'")" = VMS961 ] || fail "the non-ASCII number was not refused at filing"

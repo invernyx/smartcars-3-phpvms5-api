@@ -40,6 +40,8 @@ $input = is_array($_POST) ? $_POST : array();
 $flightNumber = isset($input['flightNumber']) && is_string($input['flightNumber']) ? trim($input['flightNumber']) : '';
 if ($flightNumber === '' || strlen($flightNumber) > FREE_FLIGHT_NUMBER_MAX_LENGTH)
     refuse(422, 'flightNumber must be 1 to ' . FREE_FLIGHT_NUMBER_MAX_LENGTH . ' characters', 'invalid_request');
+if (!isFreeFlightNumber($flightNumber))
+    refuse(422, 'flightNumber must be printable ASCII characters', 'invalid_request');
 $departureInput = isset($input['departure']) ? $input['departure'] : null;
 if (!is_string($departureInput) || trim($departureInput) === '')
     refuse(422, 'departure is required', 'invalid_request');

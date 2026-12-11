@@ -377,3 +377,25 @@ expect_status 200
 pirep_id=$(printf '%s' "$BODY" | jq -r '.pirepID')
 [ "$(sql "SELECT CONCAT(pilotid, ' ', code, flightnum) FROM phpvms_pireps WHERE pirepid = '$pirep_id'")" = "1 VMS600" ] || fail "the retry did not file the flight"
 [ "$(pirep_data "$pirep_id")" = "$(printf '%s\tNULL' "$uuid")" ] || fail "unexpected PIREP data: $(pirep_data "$pirep_id")"
+
+check "a booked flight whose PIREP insert fails keeps its own bid even after the same number was filed on another bid; a retry files it"
+age_pireps
+first_bid=$(book 1 8)
+second_bid=$(book 1 8)
+first_uuid=$(start_flight "$first_bid" "$session")
+request POST flights/complete "$(complete_body "{\"uuid\":\"$first_uuid\"}")" "$session"
+expect_status 200
+# The first PIREP stays later than the bids were booked, but out of phpVMS's duplicate window.
+sql "UPDATE phpvms_bids SET dateadded = NOW() - INTERVAL 10 MINUTE WHERE bidid = $second_bid; UPDATE phpvms_pireps SET submitdate = NOW() - INTERVAL 5 MINUTE WHERE pilotid = 1 AND flightnum = '800'"
+second_uuid=$(start_flight "$second_bid" "$session")
+sql "CREATE TRIGGER smartcars_check_pirep_insert BEFORE INSERT ON phpvms_pireps FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'refused by the check'"
+request POST flights/complete "$(complete_body "{\"uuid\":\"$second_uuid\"}")" "$session"
+sql "DROP TRIGGER IF EXISTS smartcars_check_pirep_insert"
+expect_status 500
+[ "$(sql "SELECT COUNT(*) FROM phpvms_bids WHERE bidid = $second_bid AND pilotid = 1 AND routeid = 8")" = 1 ] || fail "the second bid was not restored"
+[ "$(flight_row "$second_uuid")" = "$(printf 'open\tNULL\tNULL')" ] || fail "the flight row changed: $(flight_row "$second_uuid")"
+request POST flights/complete "$(complete_body "{\"uuid\":\"$second_uuid\"}")" "$session"
+expect_status 200
+pirep_id=$(printf '%s' "$BODY" | jq -r '.pirepID')
+[ "$(sql "SELECT CONCAT(pilotid, ' ', code, flightnum) FROM phpvms_pireps WHERE pirepid = '$pirep_id'")" = "1 VMS800" ] || fail "the retry did not file the flight"
+[ "$(pirep_data "$pirep_id")" = "$(printf '%s\tNULL' "$second_uuid")" ] || fail "unexpected PIREP data: $(pirep_data "$pirep_id")"

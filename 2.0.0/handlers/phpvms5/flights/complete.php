@@ -136,7 +136,11 @@ function completeBookedFlight(Database $database, array $pilot, $pilotID, array 
         $otherBids = otherBidsOnFlight($database, $pilotID, $bidID, $route['code'], $route['flightnum']);
         $filed = filePirep($database, $pilotID, $data);
         if ($filed === null) {
-            restoreRemovedBids($database, array_merge($otherBids, $bids), $route['code'], $route['flightnum'], 0);
+            // Nothing was filed, so the flight's own bid comes back whatever was filed on its number since it was booked.
+            $ownBid = $bids[0];
+            runModuleStatement($database, 'INSERT IGNORE INTO ' . dbPrefix . 'bids (bidid, pilotid, routeid, dateadded) VALUES (?, ?, ?, ?)', array($ownBid['bidid'], $ownBid['pilotid'], $ownBid['routeid'], $ownBid['dateadded']));
+            runModuleStatement($database, 'UPDATE ' . dbPrefix . 'schedules SET bidid = ? WHERE id = ? AND bidid = 0', array($ownBid['bidid'], $ownBid['routeid']));
+            restoreRemovedBids($database, $otherBids, $route['code'], $route['flightnum'], 0);
             error(500, 'Failed submitting PIREP');
         }
         list($pirepID, $isNewPirep) = $filed;
@@ -187,8 +191,8 @@ function freeFlightFiledNumber(array $row, array $input)
     if ($sent === null)
         return $row['flightnum'];
     $number = is_string($sent) ? trim($sent) : '';
-    if ($number === '' || strlen($number) > FREE_FLIGHT_NUMBER_MAX_LENGTH) {
-        error_log('smartCARS: flight ' . $row['uuid'] . ' keeps its flight number, the filed one is not 1 to ' . FREE_FLIGHT_NUMBER_MAX_LENGTH . ' characters');
+    if (!isFreeFlightNumber($number)) {
+        error_log('smartCARS: flight ' . $row['uuid'] . ' keeps its flight number, the filed one is not 1 to ' . FREE_FLIGHT_NUMBER_MAX_LENGTH . ' printable ASCII characters');
         return $row['flightnum'];
     }
     return $number;
