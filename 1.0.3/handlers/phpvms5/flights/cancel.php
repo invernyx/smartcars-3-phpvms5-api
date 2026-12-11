@@ -8,10 +8,20 @@ if($_SERVER['REQUEST_METHOD'] !== 'POST')
 }
 assertData($_POST, array('bidID' => 'integer'));
 
-if($database->fetch('SELECT bidid FROM ' . dbPrefix . 'bids WHERE bidid=? AND pilotid=?', array($_POST['bidID'], $pilotID)) === array())
-{
-    error(404, 'There is no ongoing flight');
-}
+require_once(__DIR__ . '/../assets/filing.php');
 
-$database->execute('DELETE FROM smartCARS3_OngoingFlights WHERE pilotID = ? AND bidID = ?', array($pilotID, $_POST['bidID']));
+$bidID = intval($_POST['bidID']);
+
+withBidLock($database, $bidID, function () use ($database, $pilotID, $bidID) {
+    $bids = $database->fetch('SELECT bidid FROM ' . dbPrefix . 'bids WHERE bidid=? AND pilotid=?', array($bidID, $pilotID));
+    if ($bids === null)
+        error(500, 'The flight could not be checked');
+    if ($bids === array()) {
+        if (filedPirepId($database, $pilotID, $bidID) !== null)
+            refuse(409, 'This flight has already been filed', 'flight_already_filed');
+        refuse(404, 'There is no ongoing flight', 'no_active_flight');
+    }
+
+    $database->execute('DELETE FROM smartCARS3_OngoingFlights WHERE pilotID = ? AND bidID = ?', array($pilotID, $bidID));
+});
 ?>

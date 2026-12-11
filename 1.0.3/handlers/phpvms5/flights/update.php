@@ -13,8 +13,15 @@ if ($_POST['groundSpeed'] < 0) {
 }
 
 $flightDetails = $database->fetch('SELECT ' . dbPrefix . 'schedules.code, ' . dbPrefix . 'schedules.flightnum, ' . dbPrefix . 'schedules.aircraft, ' . dbPrefix . 'schedules.depicao, ' . dbPrefix . 'schedules.arricao, ' . dbPrefix . 'schedules.deptime, ' . dbPrefix . 'schedules.arrtime FROM ' . dbPrefix . 'schedules INNER JOIN ' . dbPrefix . 'bids ON ' . dbPrefix . 'bids.pilotid = ? AND ' . dbPrefix . 'bids.bidid = ? WHERE ' . dbPrefix . 'schedules.id = ' . dbPrefix . 'bids.routeid', array($pilotID, $_POST['bidID']));
+if ($flightDetails === null) {
+    error(500, 'The flight could not be checked');
+}
 if ($flightDetails === array()) {
-    error(404, 'There is flight with the specified bid ID');
+    require_once(__DIR__ . '/../assets/filing.php');
+    if (filedPirepId($database, $pilotID, intval($_POST['bidID'])) !== null) {
+        exit;
+    }
+    refuse(404, 'There is no ongoing flight', 'no_active_flight');
 }
 $flightDetails = $flightDetails[0];
 
