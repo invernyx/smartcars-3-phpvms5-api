@@ -1,0 +1,230 @@
+ROUTE_ORDER='5,2,1,4,7,8,6'
+
+ids() {
+    printf '%s' "$BODY" | jq -r '[.[].id | tostring] | join(",")'
+}
+
+expect_ids() {
+    local actual
+    actual=$(ids)
+    if [ "$actual" != "$1" ]; then
+        fail "expected flights $1, got ${actual:-<none>}: $BODY"
+    fi
+}
+
+base64url() {
+    printf '%s' "$1" | base64 | tr '+/' '-_' | tr -d '=\n'
+}
+
+pilot1=$(login 1 password)
+
+check "search pages in route order with totals and a cursor"
+request GET 'flights/search?limit=2' "" "$pilot1"
+expect_status 200
+expect_ids 5,2
+expect_header X-SmartCARS-Total-Flights 7
+expect_header X-SmartCARS-Total-Routes 6
+cursor=$(response_header X-SmartCARS-Next-Cursor)
+[ -n "$cursor" ] || fail "page 1 has no next cursor"
+request GET "flights/search?limit=2&cursor=$cursor" "" "$pilot1"
+expect_status 200
+expect_ids 1,4
+expect_header X-SmartCARS-Total-Flights 7
+
+check "search pages walk every enabled flight once, in route order"
+walked=
+cursor=
+pages=0
+while [ "$pages" -lt 10 ]; do
+    pages=$((pages + 1))
+    if [ -n "$cursor" ]; then
+        request GET "flights/search?limit=3&cursor=$cursor" "" "$pilot1"
+    else
+        request GET 'flights/search?limit=3' "" "$pilot1"
+    fi
+    expect_status 200
+    walked="${walked:+$walked,}$(ids)"
+    cursor=$(response_header X-SmartCARS-Next-Cursor)
+    [ -n "$cursor" ] || break
+done
+[ "$walked" = "$ROUTE_ORDER" ] || fail "expected $ROUTE_ORDER over the pages, got $walked"
+[ "$pages" = 3 ] || fail "expected 3 pages, got $pages"
+
+check "search without a limit answers every flight in route order, the flight shape included"
+request GET flights/search "" "$pilot1"
+expect_status 200
+expect_ids "$ROUTE_ORDER"
+expect_header X-SmartCARS-Next-Cursor ""
+expect_json '.[] | select(.id == 7) | [.code, .number, .type, .departureAirport, .arrivalAirport, (.route | join(" ")), .aircraft, .flightLevel, .distance, .departureTime, .arrivalTime, .flightTime, (.daysOfWeek | length), .alternateAirport] | map(tostring) | join("|")' 'VMS|700|C|KDCA|KJFK|SWANN|3|28000|185|13:00|15:30|2.5|7|null'
+
+check "an empty search answers both totals as 0 and no cursor"
+request GET 'flights/search?departureAirport=KPHL&arrivalAirport=KDCA' "" "$pilot1"
+expect_status 200
+expect_json length 0
+expect_header X-SmartCARS-Total-Flights 0
+expect_header X-SmartCARS-Total-Routes 0
+expect_header X-SmartCARS-Next-Cursor ""
+
+check "an unknown departure or arrival airport filter is dropped"
+request GET 'flights/search?departureAirport=ZZZZ&arrivalAirport=KDCA' "" "$pilot1"
+expect_status 200
+expect_ids 6
+
+check "a garbage or non-JSON cursor answers 400 Invalid cursor"
+request GET 'flights/search?cursor=not*a*cursor' "" "$pilot1"
+expect_status 400
+expect_json .code invalid_request
+expect_json .message 'Invalid cursor'
+request GET "flights/search?cursor=$(base64url hello)" "" "$pilot1"
+expect_status 400
+expect_json .code invalid_request
+expect_json .message 'Invalid cursor'
+request GET "flights/search?cursor=$(base64url '{"k":"1","d":"KJFK","a":"KBOS","i":"1"}')" "" "$pilot1"
+expect_status 400
+expect_json .message 'Invalid cursor'
+
+check "flight-time filters are hours against the H.MM flight time"
+request GET 'flights/search?minimumFlightTime=2&maximumFlightTime=3' "" "$pilot1"
+expect_status 200
+expect_ids 7
+request GET 'flights/search?maximumFlightTime=1.25' "" "$pilot1"
+expect_status 200
+expect_ids 5,2,1
+
+check "the aircraft filter matches schedules flown by the same aircraft name"
+sql "INSERT INTO phpvms_aircraft (id, icao, name, fullname, registration, downloadlink, imagelink, \`range\`, weight, cruise, maxpax, maxcargo, minrank, ranklevel, enabled) VALUES (4, 'B738', 'B737-800', 'Boeing 737-800', 'N739VM', '', '', '3000', '174200', '450', 162, 5000, 0, 0, 1)"
+request GET 'flights/search?aircraft=4' "" "$pilot1"
+expect_status 200
+expect_ids 5,2,1,4,8,6
+request GET 'flights/search?aircraft=3' "" "$pilot1"
+expect_ids 7
+sql 'DELETE FROM phpvms_aircraft WHERE id = 4'
+
+check "the callsign filter matches the airline code and flight number"
+request GET 'flights/search?callsign=vms70' "" "$pilot1"
+expect_status 200
+expect_ids 7
+
+check "a schedule with an empty route sends route []"
+request GET 'flights/search?departureAirport=KBOS&arrivalAirport=KJFK' "" "$pilot1"
+expect_status 200
+expect_ids 2
+expect_json '.[0].route | tojson' '[]'
+expect_json '.[0] | has("alternateAirport")' true
+expect_json '.[0].alternateAirport' null
+
+check "on a km airline distances are sent and filtered in nm"
+set_config UNITS "'km'"
+sql "INSERT INTO phpvms_schedules (id, code, flightnum, depicao, arricao, route, route_details, aircraft, flightlevel, distance, deptime, arrtime, flighttime, daysofweek, price, flighttype, notes, enabled) VALUES (9, 'VMS', '900', 'KPHL', 'KDCA', '', '', '1', '30000', 1852, '10:00', '12:00', 2.00, '0123456', 100, 'P', '', 1)"
+request GET 'flights/search?departureAirport=KPHL&arrivalAirport=KDCA' "" "$pilot1"
+expect_status 200
+expect_ids 9
+expect_json '.[0].distance | . * 10 | round' 10000
+request GET 'flights/search?departureAirport=KPHL&arrivalAirport=KBOS' "" "$pilot1"
+expect_json '.[0].distance' 131.2
+request GET 'flights/destinations?routes=1&departureAirport=KPHL&arrivalAirport=KBOS' "" "$pilot1"
+expect_json '.[0].distance' 131.2
+request GET 'flights/search?departureAirport=KPHL&minimumDistance=999' "" "$pilot1"
+expect_ids 9
+request GET 'flights/search?departureAirport=KPHL&maximumDistance=1000' "" "$pilot1"
+expect_ids 9,8
+request GET 'flights/search?departureAirport=KPHL&minimumDistance=1001' "" "$pilot1"
+expect_json length 0
+sql 'DELETE FROM phpvms_schedules WHERE id = 9'
+clear_config
+
+check "arrivals without departureAirports answers 400 invalid_request"
+request POST flights/search/arrivals '{}' "$pilot1"
+expect_status 400
+expect_json .code invalid_request
+request POST flights/search/arrivals '{"departureAirports":[]}' "$pilot1"
+expect_status 400
+expect_json .code invalid_request
+
+check "arrivals from unknown departures answers [] with totals 0"
+request POST flights/search/arrivals '{"departureAirports":["ZZZZ"]}' "$pilot1"
+expect_status 200
+expect_json length 0
+expect_header X-SmartCARS-Total-Flights 0
+expect_header X-SmartCARS-Total-Routes 0
+expect_header X-SmartCARS-Next-Cursor ""
+
+check "arrivals page in route order with totals and a cursor"
+request POST flights/search/arrivals '{"departureAirports":["KJFK"],"limit":2}' "$pilot1"
+expect_status 200
+expect_ids 5,1
+expect_header X-SmartCARS-Total-Flights 3
+expect_header X-SmartCARS-Total-Routes 2
+cursor=$(response_header X-SmartCARS-Next-Cursor)
+request POST flights/search/arrivals "$(jq -nc --arg cursor "$cursor" '{departureAirports: ["KJFK"], limit: 2, cursor: $cursor}')" "$pilot1"
+expect_status 200
+expect_ids 4
+expect_header X-SmartCARS-Next-Cursor ""
+request POST flights/search/arrivals '{"departureAirports":["KJFK"],"cursor":"bad*"}' "$pilot1"
+expect_status 400
+expect_json .message 'Invalid cursor'
+
+check "arrivals filter by arrival airports, aircraft and decimal flight time"
+request POST flights/search/arrivals '{"departureAirports":["KJFK","KBOS","KDCA"],"arrivalAirports":["KJFK"]}' "$pilot1"
+expect_ids 2,7
+request POST flights/search/arrivals '{"departureAirports":["KJFK","KBOS","KDCA"],"aircraft":[3]}' "$pilot1"
+expect_ids 7
+request POST flights/search/arrivals '{"departureAirports":["KJFK","KBOS","KDCA"],"minimumFlightTime":2.4}' "$pilot1"
+expect_ids 7
+request POST flights/search/arrivals '{"departureAirports":["KJFK"],"arrivalAirports":["ZZZZ"]}' "$pilot1"
+expect_json length 0
+expect_header X-SmartCARS-Total-Flights 0
+
+check "perArrivalLimit keeps that many flights per arrival in route order, with no cursor"
+request POST flights/search/arrivals '{"departureAirports":["KJFK","KBOS"],"perArrivalLimit":1}' "$pilot1"
+expect_status 200
+expect_ids 5,2,1,6
+expect_header X-SmartCARS-Next-Cursor ""
+request POST flights/search/arrivals '{"departureAirports":["KJFK","KBOS"],"perArrivalLimit":2,"limit":3}' "$pilot1"
+expect_ids 5,2,1
+
+check "destinations without a departure answers 400 departure is required"
+request GET flights/destinations "" "$pilot1"
+expect_status 400
+expect_json .code invalid_request
+expect_json .message 'departure is required'
+
+check "destinations of an unknown departure answers []"
+request GET 'flights/destinations?departure=ZZZZ' "" "$pilot1"
+expect_status 200
+expect_json length 0
+
+check "the route form answers the routes in route order with times in hours and the routes total"
+request GET 'flights/destinations?routes=1' "" "$pilot1"
+expect_status 200
+expect_header X-SmartCARS-Total-Routes 6
+expect_json '[.[] | .departure + "-" + .arrival] | join(",")' 'KJFK-KPHL,KBOS-KJFK,KJFK-KBOS,KDCA-KJFK,KPHL-KBOS,KBOS-KDCA'
+expect_json '.[] | select(.departure == "KJFK" and .arrival == "KBOS") | [.flights, .distance, .minimumFlightTime, .maximumFlightTime] | map(tostring) | join("|")' '2|163|1.25|1.33'
+request GET 'flights/destinations?routes=true&departureAirport=KDCA' "" "$pilot1"
+expect_status 200
+expect_header X-SmartCARS-Total-Routes 1
+expect_json '.[0] | [.departure, .arrival, .flights, .distance, .minimumFlightTime, .maximumFlightTime] | map(tostring) | join("|")' 'KDCA|KJFK|1|185|2.5|2.5'
+
+check "destinations of a departure count enabled flights, most first, then by ICAO"
+sql "INSERT INTO phpvms_schedules (id, code, flightnum, depicao, arricao, route, route_details, aircraft, flightlevel, distance, deptime, arrtime, flighttime, daysofweek, price, flighttype, notes, enabled) VALUES
+    (10, 'VMS', '501', 'KJFK', 'KPHL', '', '', '1', '12000', 82, '08:00', '08:55', 0.55, '0123456', 120, 'P', '', 1),
+    (11, 'VMS', '502', 'KJFK', 'KPHL', '', '', '1', '12000', 82, '09:00', '09:55', 0.55, '0123456', 120, 'P', '', 1),
+    (12, 'VMS', '901', 'KJFK', 'KDCA', '', '', '1', '30000', 185, '10:00', '11:30', 1.30, '0123456', 120, 'P', '', 1),
+    (13, 'VMS', '902', 'KJFK', 'KDCA', '', '', '1', '30000', 185, '12:00', '13:30', 1.30, '0123456', 120, 'P', '', 1),
+    (14, 'VMS', '903', 'KJFK', 'KDCA', '', '', '1', '30000', 185, '14:00', '15:30', 1.30, '0123456', 120, 'P', '', 0),
+    (15, 'VMS', '904', 'KJFK', 'KJFK', '', '', '1', '30000', 0, '16:00', '17:00', 1.00, '0123456', 120, 'P', '', 1)"
+request GET 'flights/destinations?departure=kjfk' "" "$pilot1"
+expect_status 200
+expect_json 'map(.icao + ":" + (.flights | tostring)) | join(",")' 'KPHL:3,KBOS:2,KDCA:2'
+sql 'DELETE FROM phpvms_schedules WHERE id BETWEEN 10 AND 15'
+
+check "a flight to an airport without coordinates sorts after every located route"
+sql "INSERT INTO phpvms_airports (id, icao, name, country, lat, lng, hub, fuelprice, chartlink) VALUES (5, 'KZZZ', 'No Position', 'USA', 0, 0, 0, 0, '')"
+sql "INSERT INTO phpvms_schedules (id, code, flightnum, depicao, arricao, route, route_details, aircraft, flightlevel, distance, deptime, arrtime, flighttime, daysofweek, price, flighttype, notes, enabled) VALUES
+    (16, 'VMS', '160', 'KJFK', 'KXXX', '', '', '1', '10000', 10, '08:00', '08:30', 0.30, '0123456', 100, 'P', '', 1),
+    (17, 'VMS', '170', 'KJFK', 'KZZZ', '', '', '1', '10000', 10, '08:00', '08:30', 0.30, '0123456', 100, 'P', '', 1)"
+request GET 'flights/search?departureAirport=KJFK' "" "$pilot1"
+expect_status 200
+expect_ids 5,1,4,16,17
+sql 'DELETE FROM phpvms_schedules WHERE id IN (16, 17)'
+sql 'DELETE FROM phpvms_airports WHERE id = 5'
