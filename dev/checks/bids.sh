@@ -252,3 +252,24 @@ expect_json .message 'The booking could not be removed'
 if [ "$(sql "SELECT COUNT(*) FROM phpvms_schedules WHERE id = '$charter_schedule'")" != 1 ]; then
     fail "the charter schedule was deleted while its bid stayed"
 fi
+
+check "unbook removes the charter schedule and its aircraft when only the schedule reset fails"
+request POST flights/charter "$(charter_body VMS462 KJFK 1)" "$pilot1"
+expect_status 200
+charter_bid=$(printf '%s' "$BODY" | jq -r '.bidID')
+charter_schedule=$(sql "SELECT routeid FROM phpvms_bids WHERE bidid = '$charter_bid'")
+sql "REPLACE INTO smartCARS3_BidAircraft (bidID, aircraftID) VALUES ($charter_bid, 1)"
+sql "CREATE TRIGGER smartcars_check_refuse_schedule_reset BEFORE UPDATE ON phpvms_schedules FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'refused by the check'"
+request POST flights/unbook "{\"bidID\":$charter_bid}" "$pilot1"
+sql "DROP TRIGGER smartcars_check_refuse_schedule_reset"
+expect_status 200
+expect_empty_body
+if [ "$(sql "SELECT COUNT(*) FROM phpvms_bids WHERE bidid = '$charter_bid'")" != 0 ]; then
+    fail "the charter bid is still there"
+fi
+if [ "$(sql "SELECT COUNT(*) FROM phpvms_schedules WHERE id = '$charter_schedule'")" != 0 ]; then
+    fail "the charter schedule $charter_schedule is still there"
+fi
+if [ "$(sql "SELECT COUNT(*) FROM smartCARS3_BidAircraft WHERE bidID = '$charter_bid'")" != 0 ]; then
+    fail "the charter's aircraft row is still there"
+fi

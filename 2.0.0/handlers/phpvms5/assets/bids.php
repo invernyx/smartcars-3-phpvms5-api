@@ -73,7 +73,12 @@ function removeBidLikeWebsite(Database $database, $pilotId, $bidId, $routeId)
         runModuleStatement($database, 'DELETE FROM ' . dbPrefix . 'bids WHERE bidid = ? AND pilotid = ?', array($bidId, $pilotId));
     // removeBid reports no failure of its DELETE once its own UPDATE succeeded, so the row is checked instead.
     $remaining = $database->fetch('SELECT bidid FROM ' . dbPrefix . 'bids WHERE bidid = ?', array($bidId));
-    if ($remaining !== array())
+    if (is_array($remaining) && $remaining !== array())
         return false;
-    return runModuleStatement($database, 'UPDATE ' . dbPrefix . 'schedules SET bidid = 0 WHERE id = ? AND bidid = ?', array($routeId, $bidId));
+    // An unreadable row counts as removed: a bid left behind is removed again by a retry, a charter schedule kept for it never is.
+    if ($remaining === null)
+        error_log('smartCARS: bid ' . $bidId . ' could not be read back after its removal');
+    if (!runModuleStatement($database, 'UPDATE ' . dbPrefix . 'schedules SET bidid = 0 WHERE id = ? AND bidid = ?', array($routeId, $bidId)))
+        error_log('smartCARS: schedule ' . $routeId . ' is still marked with the removed bid ' . $bidId);
+    return true;
 }

@@ -71,7 +71,7 @@ This URL will be the "Script URL" option in smartCARS 3 Central when managing yo
 
 Version 2.0.0 hardens the session handling and the bookings, makes bookings follow the website's own rules, and makes filing a flight safe to retry. A smartCARS client needs no change: apart from the refusals listed under "Changed behavior", every request and answer stays as it was. Tested on phpVMS 5.5.2 with PHP 7.0 and PHP 7.4 and MySQL 5.7. phpVMS 5.5.2 itself does not run on PHP 8 (its own pages stop with the fatal error `Undefined constant "OBJECT"`), so the module was not tested there.
 
-The major version marks the PHP 7.0 floor and the stricter refusals; a smartCARS client still needs no change.
+The major version marks the PHP 7.0 floor and the stricter refusals.
 
 **Upgrading**
 
@@ -101,7 +101,7 @@ The major version marks the PHP 7.0 floor and the stricter refusals; a smartCARS
 - Filing a flight is safe to retry. `flights/complete` locks the booking while it files, so two calls cannot file it twice; a second call waits for the first and answers the same PIREP. A retried `flights/complete` for a flight already filed answers the PIREP already filed instead of `404`. The module keeps a record of each filing for 7 days. The lock is taken per site, so two sites on one MySQL server do not wait for each other.
 - `flights/complete` answers the id of the PIREP it filed. 1.0.2 answered the pilot's newest PIREP, which could be another one.
 - phpVMS 5's own duplicate rule (`PIREP_CHECK_DUPLICATE`, `PIREP_TIME_CHECK`) still applies: a second leg with the same airline code and flight number filed within `PIREP_TIME_CHECK` minutes (1 by default) is not filed again by phpVMS, and `flights/complete` answers it with the first leg's PIREP.
-- When filing, phpVMS removes one of the pilot's bids with the flight's code and flight number, not necessarily the one being filed. The module removes the filed bid itself and puts back the pilot's other bid on the same flight number, unless a PIREP of that flight number was filed for the pilot since that bid was booked.
+- When filing, phpVMS removes one of the pilot's bids with the flight's code and flight number, not necessarily the one being filed. The module removes the filed bid itself and puts back the pilot's other bid on the same flight number, unless the pilot has another PIREP of that code and flight number filed on or after the day that bid was booked (phpVMS stores only the booking's date, not its time), even one filed earlier that day or for another bid; that bid then stays removed, as it would be on the phpVMS website.
 - If a database error stops a step after the PIREP is filed (recording the filing, putting back another bid, storing the flight data; the cause is written to PHP's error log), the PIREP is still filed and answered. A retry of that `flights/complete` may then answer `404` `no_active_flight`, and the pilot's other bid on the same flight number may not be put back.
 - `flights/complete` no longer needs a `flights/update` before it (1.0.2 answered `404`) and no longer fails with `500` when no position was recorded. A `flightLog` or `flightData` that is not valid base64, or a `flightData` that is not a JSON list, is refused; 1.0.2 filed a PIREP from a damaged `flightLog`.
 - `pireps/search` no longer stops with a fatal error on PHP 7 (it called `str_contains`, which needs PHP 8).
