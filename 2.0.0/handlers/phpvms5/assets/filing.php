@@ -202,13 +202,24 @@ function filedFlightValues(array $input)
     );
 }
 
-function recordFiledFlightValues(Database $database, $pilotId, $pirepId, array $values)
+function recordFiledFlightValues(Database $database, $pilotId, $pirepId, array $values, $trackingId = null, $plannedArrival = null)
 {
+    $values['trackingID'] = $trackingId;
+    $values['plannedArrival'] = $plannedArrival;
     // A PIREP id MySQL hands out again after a restart replaces the row of the deleted PIREP.
     return runModuleStatement(
         $database,
         'REPLACE INTO smartCARS3_PirepData (pirepID, pilotID, ' . implode(', ', array_keys($values)) . ', filedAt) VALUES (?, ?, ' . implode(', ', array_fill(0, count($values), '?')) . ', ?)',
         array_merge(array($pirepId, $pilotId), array_values($values), array(time()))
+    );
+}
+
+function recordDiversionComment(Database $database, $pilotId, $pirepId, $plannedArrival, $diversion)
+{
+    return runModuleStatement(
+        $database,
+        'INSERT INTO ' . dbPrefix . 'pirepcomments (pirepid, pilotid, comment, postdate) VALUES (?, ?, ?, NOW())',
+        array($pirepId, $pilotId, 'Diverted from ' . $plannedArrival . ' to ' . $diversion)
     );
 }
 

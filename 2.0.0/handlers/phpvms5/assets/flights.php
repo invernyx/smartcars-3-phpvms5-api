@@ -110,3 +110,79 @@ function purgeFlights(Database $database)
     $isClosedPurged = runModuleStatement($database, "DELETE FROM smartCARS3_Flights WHERE state IN ('filed', 'cancelled') AND updatedAt < ?", array($now - CLOSED_FLIGHT_RETENTION_SECONDS));
     return $isOpenPurged && $isClosedPurged;
 }
+
+function requestedFlight(Database $database, $pilotId, array $input)
+{
+    $bidId = null;
+    if (isset($input['bidID'])) {
+        assertData($input, array('bidID' => 'int'));
+        $bidId = intval($input['bidID']);
+    }
+    $uuid = isset($input['uuid']) ? $input['uuid'] : null;
+    $resolved = resolveFlight($database, $pilotId, $uuid, $bidId);
+    $resolved['isUuidSent'] = $uuid !== null;
+    return $resolved;
+}
+
+function refuseUnnamedFlight(array $resolved)
+{
+    if ($resolved['isUuidSent'])
+        refuse(404, 'There is no ongoing flight', 'no_active_flight');
+    refuse(400, 'A uuid or a bidID is required', 'invalid_request');
+}
+
+function lockedFlightRow(Database $database, $pilotId, array $row)
+{
+    $locked = findFlight($database, $pilotId, $row['uuid']);
+    if ($locked === false)
+        error(500, 'The flight could not be checked');
+    if ($locked === null)
+        refuse(404, 'There is no ongoing flight', 'no_active_flight');
+    return $locked;
+}
+
+function touchFlight(Database $database, $pilotId, $uuid)
+{
+    return runModuleStatement($database, "UPDATE smartCARS3_Flights SET updatedAt = ? WHERE uuid = ? AND pilotID = ? AND state = 'open'", array(time(), $uuid, intval($pilotId)));
+}
+
+function isKnownAirport(Database $database, $icao)
+{
+    if (!is_string($icao) || preg_match('/\A[A-Z0-9]{1,4}\z/', $icao) !== 1)
+        return false;
+    $rows = fetchAfterFiling($database, 'SELECT icao FROM ' . dbPrefix . 'airports WHERE icao = ?', array($icao));
+    if ($rows === null)
+        error(500, 'The airport could not be checked');
+    return $rows !== array();
+}
+
+function plannedArrival(Database $database, $pilotId, array $row)
+{
+    if ($row['bidID'] === null)
+        return $row['arricao'] === null ? null : strtoupper($row['arricao']);
+    $rows = fetchAfterFiling($database, 'SELECT s.arricao FROM ' . dbPrefix . 'schedules s INNER JOIN ' . dbPrefix . 'bids b ON b.routeid = s.id WHERE b.bidid = ? AND b.pilotid = ?', array(intval($row['bidID']), intval($pilotId)));
+    if ($rows === null)
+        error(500, 'The flight could not be checked');
+    return $rows === array() ? null : strtoupper($rows[0]['arricao']);
+}
+
+function setFlightDiversion(Database $database, $pilotId, $uuid, $diversion)
+{
+    return runModuleStatement($database, 'UPDATE smartCARS3_Flights SET diversion = ?, updatedAt = ? WHERE uuid = ? AND pilotID = ?', array($diversion, time(), $uuid, intval($pilotId)));
+}
+
+function filedArrival(Database $database, $row, $plannedArrival)
+{
+    $plannedArrival = strtoupper($plannedArrival);
+    if ($row === null || $row['diversion'] === null)
+        return $plannedArrival;
+    $diversion = strtoupper($row['diversion']);
+    if ($diversion === $plannedArrival)
+        return $plannedArrival;
+    // phpVMS 5 asks an outside service for an airport it does not know, from inside the filing.
+    if (!isKnownAirport($database, $diversion)) {
+        error_log('smartCARS: flight ' . $row['uuid'] . ' files its planned arrival: the diversion airport ' . $diversion . ' is no longer known');
+        return $plannedArrival;
+    }
+    return $diversion;
+}

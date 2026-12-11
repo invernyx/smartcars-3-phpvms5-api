@@ -1,9 +1,11 @@
 <?php
 require_once(__DIR__ . '/../assets/client.php');
 require_once(__DIR__ . '/../assets/units.php');
+require_once(__DIR__ . '/../assets/flights.php');
 
 define('ACARS_CLIENT_MAX_LENGTH', 20);
 define('PAUSED_PHASE_DETAIL', 'Paused');
+define('DIVERTED_PHASE_DETAIL', 'Diverted');
 
 // smartCARS 3's phases, and the generic names smartCARS 4 sends in place of boarding, taxi, taxi_to_gate and deboarding.
 $phaseDetails = array(
@@ -26,7 +28,7 @@ $phaseDetails = array(
     'taxi_in' => 'Taxi to gate',
     'deboarding' => 'Deboarding',
     'complete' => 'Deboarding',
-    'diverted' => 'Diverted',
+    'diverted' => DIVERTED_PHASE_DETAIL,
 );
 
 $database->execute('DELETE FROM smartCARS3_OngoingFlights WHERE timestamp < DATE_SUB(NOW(), INTERVAL 18 HOUR)');
@@ -34,7 +36,7 @@ $database->execute('DELETE FROM smartCARS3_OngoingFlights WHERE timestamp < DATE
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     error(405, 'POST request method expected, received a ' . $_SERVER['REQUEST_METHOD'] . ' request instead.');
 }
-assertData($_POST, array('bidID' => 'integer', 'timeRemaining' => 'float', 'latitude' => 'latitude', 'longitude' => 'longitude', 'heading' => 'heading', 'altitude' => 'integer', 'groundSpeed' => 'integer', 'distanceRemaining' => 'integer', 'route' => 'array', 'network' => 'network', 'aircraft' => 'integer'));
+assertData($_POST, array('timeRemaining' => 'float', 'latitude' => 'latitude', 'longitude' => 'longitude', 'heading' => 'heading', 'altitude' => 'integer', 'groundSpeed' => 'integer', 'distanceRemaining' => 'integer', 'route' => 'array', 'network' => 'network', 'aircraft' => 'integer'));
 if ($_POST['distanceRemaining'] < 0) {
     refuse(400, 'Distance remaining must be above 0', 'invalid_request');
 }
@@ -42,13 +44,25 @@ if ($_POST['groundSpeed'] < 0) {
     refuse(400, 'Ground speed must be above 0', 'invalid_request');
 }
 
-$flightDetails = $database->fetch('SELECT ' . dbPrefix . 'schedules.code, ' . dbPrefix . 'schedules.flightnum, ' . dbPrefix . 'schedules.aircraft, ' . dbPrefix . 'schedules.depicao, ' . dbPrefix . 'schedules.arricao, ' . dbPrefix . 'schedules.deptime, ' . dbPrefix . 'schedules.arrtime FROM ' . dbPrefix . 'schedules INNER JOIN ' . dbPrefix . 'bids ON ' . dbPrefix . 'bids.pilotid = ? AND ' . dbPrefix . 'bids.bidid = ? WHERE ' . dbPrefix . 'schedules.id = ' . dbPrefix . 'bids.routeid', array($pilotID, $_POST['bidID']));
+$flight = requestedFlight($database, $pilotID, $_POST);
+if ($flight['row'] === null && $flight['bidID'] === null) {
+    refuseUnnamedFlight($flight);
+}
+$row = $flight['row'];
+if ($row !== null && $row['state'] !== 'open') {
+    exit;
+}
+if ($row !== null && $row['kind'] !== 'booked') {
+    refuse(404, 'There is no ongoing flight', 'no_active_flight');
+}
+$bidID = $flight['bidID'];
+
+$flightDetails = $database->fetch('SELECT ' . dbPrefix . 'schedules.code, ' . dbPrefix . 'schedules.flightnum, ' . dbPrefix . 'schedules.aircraft, ' . dbPrefix . 'schedules.depicao, ' . dbPrefix . 'schedules.arricao, ' . dbPrefix . 'schedules.deptime, ' . dbPrefix . 'schedules.arrtime FROM ' . dbPrefix . 'schedules INNER JOIN ' . dbPrefix . 'bids ON ' . dbPrefix . 'bids.pilotid = ? AND ' . dbPrefix . 'bids.bidid = ? WHERE ' . dbPrefix . 'schedules.id = ' . dbPrefix . 'bids.routeid', array($pilotID, $bidID));
 if ($flightDetails === null) {
     error(500, 'The flight could not be checked');
 }
 if ($flightDetails === array()) {
-    require_once(__DIR__ . '/../assets/filing.php');
-    if (filedPirepId($database, $pilotID, intval($_POST['bidID'])) !== null) {
+    if (filedPirepId($database, $pilotID, $bidID) !== null) {
         exit;
     }
     refuse(404, 'There is no ongoing flight', 'no_active_flight');
@@ -63,13 +77,19 @@ if (isset($_POST['paused']) && $_POST['paused'] === true) {
 } else {
     // An empty, missing or unknown phase keeps the last one; phpVMS keeps one row per pilot, so only this flight's counts.
     $phaseDetail = '';
-    $lastPhase = $database->fetch('SELECT a.phasedetail FROM ' . dbPrefix . 'acarsdata a WHERE a.pilotid = ? AND EXISTS (SELECT 1 FROM smartCARS3_OngoingFlights o WHERE o.pilotID = ? AND o.bidID = ?)', array($pilotID, $pilotID, $_POST['bidID']));
+    $lastPhase = $database->fetch('SELECT a.phasedetail FROM ' . dbPrefix . 'acarsdata a WHERE a.pilotid = ? AND EXISTS (SELECT 1 FROM smartCARS3_OngoingFlights o WHERE o.pilotID = ? AND o.bidID = ?)', array($pilotID, $pilotID, $bidID));
     if ($lastPhase === null) {
         error(500, 'The flight could not be checked');
     }
     if ($lastPhase !== array()) {
         $phaseDetail = $lastPhase[0]['phasedetail'];
     }
+}
+
+$arrival = $flightDetails['arricao'];
+if ($row !== null && $row['diversion'] !== null) {
+    $arrival = $row['diversion'];
+    $phaseDetail = DIVERTED_PHASE_DETAIL;
 }
 
 require_once('../core/common/NavData.class.php');
@@ -85,7 +105,7 @@ $flightUpdate = ACARSData::UpdateFlightData($pilotID, array(
     'alt' => $_POST['altitude'],
     'gs' => $_POST['groundSpeed'],
     'depicao' => $flightDetails['depicao'],
-    'arricao' => $flightDetails['arricao'],
+    'arricao' => $arrival,
     'deptime' => $flightDetails['deptime'],
     'arrtime' => $flightDetails['arrtime'],
     'route' => implode(' ', $_POST['route']),
@@ -100,4 +120,7 @@ if ($flightUpdate === false) {
     error(500, 'Failed updating flight data');
 }
 
-$database->execute('INSERT INTO smartCARS3_OngoingFlights (pilotID, bidID, heading, latitude, longitude) VALUES (?, ?, ?, ?, ?)', array($pilotID, $_POST['bidID'], $_POST['heading'], $_POST['latitude'], $_POST['longitude']));
+$database->execute('INSERT INTO smartCARS3_OngoingFlights (pilotID, bidID, uuid, heading, latitude, longitude) VALUES (?, ?, ?, ?, ?, ?)', array($pilotID, $bidID, $row === null ? null : $row['uuid'], $_POST['heading'], $_POST['latitude'], $_POST['longitude']));
+if ($row !== null) {
+    touchFlight($database, $pilotID, $row['uuid']);
+}

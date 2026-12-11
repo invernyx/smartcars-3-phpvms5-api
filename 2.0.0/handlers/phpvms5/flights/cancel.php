@@ -6,13 +6,41 @@ if($_SERVER['REQUEST_METHOD'] !== 'POST')
     error(405, 'POST request method expected, received a ' . $_SERVER['REQUEST_METHOD'] . ' request instead.');
     exit;
 }
-assertData($_POST, array('bidID' => 'integer'));
 
 require_once(__DIR__ . '/../assets/filing.php');
+require_once(__DIR__ . '/../assets/flights.php');
 
-$bidID = intval($_POST['bidID']);
+$flight = requestedFlight($database, $pilotID, $_POST);
+if ($flight['row'] === null && $flight['bidID'] === null) {
+    if ($flight['isUuidSent'])
+        exit;
+    refuseUnnamedFlight($flight);
+}
 
-withBidLock($database, $bidID, function () use ($database, $pilotID, $bidID) {
+withFlightLock($database, $flight, function () use ($database, $pilotID, $flight) {
+    $bidID = $flight['bidID'];
+    if ($flight['row'] !== null) {
+        $row = lockedFlightRow($database, $pilotID, $flight['row']);
+        if ($row['state'] === 'filed')
+            refuse(409, 'This flight has already been filed', 'flight_already_filed');
+        if ($row['state'] === 'cancelled')
+            return;
+        if ($bidID !== null && filedPirepId($database, $pilotID, $bidID) !== null) {
+            $bids = $database->fetch('SELECT bidid FROM ' . dbPrefix . 'bids WHERE bidid=? AND pilotid=?', array($bidID, $pilotID));
+            if ($bids === null)
+                error(500, 'The flight could not be checked');
+            if ($bids === array())
+                refuse(409, 'This flight has already been filed', 'flight_already_filed');
+        }
+        if (!markFlight($database, $pilotID, $row['uuid'], 'cancelled', null))
+            error(500, 'The flight could not be cancelled');
+        if ($bidID === null)
+            $database->execute('DELETE FROM smartCARS3_OngoingFlights WHERE pilotID = ? AND uuid = ?', array($pilotID, $row['uuid']));
+        else
+            $database->execute('DELETE FROM smartCARS3_OngoingFlights WHERE pilotID = ? AND bidID = ?', array($pilotID, $bidID));
+        return;
+    }
+
     $bids = $database->fetch('SELECT bidid FROM ' . dbPrefix . 'bids WHERE bidid=? AND pilotid=?', array($bidID, $pilotID));
     if ($bids === null)
         error(500, 'The flight could not be checked');
