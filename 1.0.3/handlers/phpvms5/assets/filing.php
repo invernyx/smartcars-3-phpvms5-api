@@ -54,6 +54,9 @@ function restoreRemovedBids(Database $database, array $bids)
         }
         if ($remaining !== array())
             continue;
+        // A complete of that bid running at the same time filed it.
+        if (filedPirepId($database, $bid['pilotid'], $bid['bidid']) !== null)
+            continue;
         runModuleStatement($database, 'INSERT INTO ' . dbPrefix . 'bids (bidid, pilotid, routeid, dateadded) VALUES (?, ?, ?, ?)', array($bid['bidid'], $bid['pilotid'], $bid['routeid'], $bid['dateadded']));
         runModuleStatement($database, 'UPDATE ' . dbPrefix . 'schedules SET bidid = ? WHERE id = ? AND bidid = 0', array($bid['bidid'], $bid['routeid']));
     }

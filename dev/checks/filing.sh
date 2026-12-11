@@ -170,6 +170,7 @@ sql "INSERT INTO phpvms_schedules (id, code, flightnum, depicao, arricao, route,
 first_leg=$(book 1 1)
 second_leg=$(book 1 50)
 sql "UPDATE phpvms_schedules SET bidid = $first_leg WHERE id = 1"
+sql "UPDATE phpvms_schedules SET bidid = $second_leg WHERE id = 50"
 first_leg_row=$(sql "SELECT bidid, pilotid, routeid, dateadded FROM phpvms_bids WHERE bidid = $first_leg")
 request POST flights/complete "$(complete_body "$second_leg")" "$session"
 expect_status 200
@@ -188,4 +189,7 @@ if [ "$(sql "SELECT bidid, pilotid, routeid, dateadded FROM phpvms_bids WHERE bi
 fi
 if [ "$(sql "SELECT bidid FROM phpvms_schedules WHERE id = 1")" != "$first_leg" ]; then
     fail "schedule 1 no longer points at the other leg's bid $first_leg"
+fi
+if [ "$(sql "SELECT bidid FROM phpvms_schedules WHERE id = 50")" != 0 ]; then
+    fail "schedule 50 still points at the filed bid"
 fi
