@@ -9,23 +9,26 @@ VERSION="$1"
 MODULE_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$MODULE_DIR"
 
-if [ ! -d "$VERSION" ]; then
-    echo "No version folder $VERSION/" >&2
-    exit 1
-fi
-version_folders=$(find . -maxdepth 1 -type d -name '[0-9]*.[0-9]*.[0-9]*' | sed 's#^\./##' | sort)
+version_folders=$({ git ls-tree -d --name-only HEAD; find . -mindepth 1 -maxdepth 1 -type d | sed 's#^\./##'; } \
+    | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -u || true)
 if [ "$version_folders" != "$VERSION" ]; then
-    echo "Refusing to build: expected only $VERSION/, found:" $version_folders >&2
+    echo "Refusing to build: expected only $VERSION/, found:" ${version_folders:-none} >&2
     exit 1
 fi
 
-files=(api.php .htaccess LICENSE README.md)
-if [ -f smartcars-config.sample.php ]; then
-    files+=(smartcars-config.sample.php)
+paths=(api.php .htaccess LICENSE README.md)
+if git cat-file -e HEAD:smartcars-config.sample.php 2>/dev/null; then
+    paths+=(smartcars-config.sample.php)
+fi
+paths+=("$VERSION")
+
+if [ -n "$(git status --porcelain --untracked-files=all -- "${paths[@]}")" ]; then
+    echo "Refusing to build: uncommitted or untracked changes under the release paths:" >&2
+    git status --short --untracked-files=all -- "${paths[@]}" >&2
+    exit 1
 fi
 
 archive="dist/smartcars-phpvms5-api-$VERSION.zip"
 mkdir -p dist
-rm -f "$archive"
-zip -qr "$archive" "${files[@]}" "$VERSION" -x '*.DS_Store'
+git archive --format=zip -o "$archive" HEAD -- "${paths[@]}"
 echo "Wrote $archive"

@@ -8,7 +8,7 @@ A local phpVMS 5.5.2 site (DavidJClark/phpvms_5.5.x at `91eaf197`) with this mod
 dev/setup.sh
 ```
 
-It downloads phpVMS into `dev/.phpvms/site/` (gitignored) on the first run, writes its `core/local.config.php` and starts the `db` (MySQL 5.7) and `web` (Apache with PHP) containers. The database is created from phpVMS's `install/sql/install.sql`, its install fixtures and `dev/seed.sql` when the `db` container is first created.
+It downloads phpVMS into `dev/.phpvms/site/` (gitignored) on the first run, writes its `core/local.config.php` and starts the `db` (MySQL 5.7) and `web` (Apache with PHP) containers. PHP errors of every level are shown in the responses, except the notices phpVMS's own code raises on every request. The database is created from phpVMS's `install/sql/install.sql`, its install fixtures and `dev/seed.sql` when the `db` container is first created.
 
 - phpVMS: `http://localhost:8085/` (`WEB_PORT` changes the port)
 - the module: `http://localhost:8085/smartcars/api/phpvms5/`
@@ -65,4 +65,4 @@ expect_json 'length' 1
 dev/build-release.sh 1.0.3
 ```
 
-Writes `dist/smartcars-phpvms5-api-1.0.3.zip` with `api.php`, `.htaccess`, `smartcars-config.sample.php` when present, `LICENSE`, `README.md` and the version folder. It refuses when another version folder exists.
+Writes `dist/smartcars-phpvms5-api-1.0.3.zip` with `api.php`, `.htaccess`, `smartcars-config.sample.php` when present, `LICENSE`, `README.md` and the version folder, taken from the committed `HEAD`. It refuses when another version folder exists or when those paths have uncommitted or untracked changes.

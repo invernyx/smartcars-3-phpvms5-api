@@ -22,7 +22,7 @@ cat > "$SITE_DIR/core/local.config.php" <<'PHP'
 <?php
 Config::Set('DEBUG_MODE', false);
 Config::Set('DEBUG_LEVEL', 1);
-Config::Set('ERROR_LEVEL', E_ALL ^ E_NOTICE);
+Config::Set('ERROR_LEVEL', E_ALL);
 
 define('DBASE_USER', 'phpvms');
 define('DBASE_PASS', 'phpvms');
@@ -39,6 +39,12 @@ Config::Set('URL_REWRITE', false);
 Config::Set('USE_CRON', true);
 Config::Set('CHECK_RELEASE_VERSION', false);
 Config::Set('CHECK_BETA_VERSION', false);
+
+// phpVMS core raises notices on every request; drop those so the module's own notices are the ones that reach the checks.
+set_error_handler(function ($level, $message, $file) {
+    $isCoreFile = strpos($file, '/var/www/html/smartcars/') !== 0;
+    return $isCoreFile && in_array($level, array(E_NOTICE, E_STRICT, E_DEPRECATED, E_USER_NOTICE, E_USER_DEPRECATED), true);
+});
 
 // Written by dev/checks/lib.sh set_config; loaded last so it wins over app.config.php and the lines above.
 if (file_exists('/var/www/overrides/overrides.php')) {

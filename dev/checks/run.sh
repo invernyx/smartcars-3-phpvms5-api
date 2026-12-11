@@ -15,18 +15,29 @@ else
     areas=("$@")
 fi
 
-for _ in $(seq 1 60); do
-    if curl -s -o /dev/null "$MODULE_URL/" && sql 'SELECT 1' >/dev/null 2>&1; then
-        break
-    fi
-    sleep 1
-done
-
 for area in "${areas[@]}"; do
     if [ ! -f "$CHECKS_DIR/$area.sh" ]; then
         echo "No check area named $area" >&2
         exit 2
     fi
+done
+
+trap clear_config EXIT
+
+is_ready=0
+for _ in $(seq 1 60); do
+    if curl -s -o /dev/null "$MODULE_URL/" && sql 'SELECT 1' >/dev/null 2>&1; then
+        is_ready=1
+        break
+    fi
+    sleep 1
+done
+if [ "$is_ready" -eq 0 ]; then
+    echo "The site at $MODULE_URL or its database is not ready after 60 s; start it with dev/setup.sh" >&2
+    exit 2
+fi
+
+for area in "${areas[@]}"; do
     echo "== $area"
     reset_fixtures
     clear_config
@@ -34,7 +45,6 @@ for area in "${areas[@]}"; do
     finish_check
 done
 
-clear_config
 echo
 echo "$PASS_COUNT passed, $FAIL_COUNT failed"
 [ "$FAIL_COUNT" -eq 0 ]

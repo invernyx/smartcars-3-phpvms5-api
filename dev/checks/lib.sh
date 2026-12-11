@@ -44,6 +44,7 @@ request() {
         args+=(-H "Authorization: Bearer $session")
     fi
     path="${path#/}"
+    : > /tmp/check-body
     STATUS=$(curl "${args[@]}" "$MODULE_URL/$path")
     BODY=$(cat /tmp/check-body)
 }
@@ -85,7 +86,10 @@ sql() {
 }
 
 reset_fixtures() {
-    "${MYSQL[@]}" < /seed.sql
+    if ! "${MYSQL[@]}" < /seed.sql; then
+        echo "reset_fixtures: loading seed.sql failed" >&2
+        exit 2
+    fi
 }
 
 set_config() {
