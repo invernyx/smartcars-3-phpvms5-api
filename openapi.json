@@ -9,7 +9,7 @@
             "get": {
                 "summary": "API Version",
                 "security": [],
-                "description": "Get the current API version and the optional capabilities this backend supports. Answered without opening the database",
+                "description": "Get the current API version and the optional capabilities this backend supports. Reads none of the module's tables (phpVMS's own configuration loading still connects to the database); OPTIONS and HEAD answer before it",
                 "responses": {
                     "200": {
                         "description": "200 - Return the API version",
@@ -250,26 +250,29 @@
                                     "departureAirports": {
                                         "type": "array",
                                         "minItems": 1,
+                                        "maxItems": 1000,
                                         "items": {
                                             "type": "string",
                                             "pattern": "^[A-Z]{4}$"
                                         },
-                                        "description": "The ICAO codes of the possible departure airports; unknown codes are ignored"
+                                        "description": "The ICAO codes of the possible departure airports; unknown codes are ignored. At most 1000 entries"
                                     },
                                     "arrivalAirports": {
                                         "type": "array",
+                                        "maxItems": 1000,
                                         "items": {
                                             "type": "string",
                                             "pattern": "^[A-Z]{4}$"
                                         },
-                                        "description": "The ICAO codes of the possible arrival airports; unknown codes are ignored. When omitted or empty, every arrival is searched"
+                                        "description": "The ICAO codes of the possible arrival airports; unknown codes are ignored. When omitted or empty, every arrival is searched. At most 1000 entries"
                                     },
                                     "aircraft": {
                                         "type": "array",
+                                        "maxItems": 1000,
                                         "items": {
                                             "type": "integer"
                                         },
-                                        "description": "The IDs of aircraft; only schedules flown by an aircraft with the same name as one of them are returned. Non-numeric values are ignored. When omitted or empty, no aircraft filter applies"
+                                        "description": "The IDs of aircraft; only schedules flown by an aircraft with the same name as one of them are returned. Non-numeric values are ignored. When omitted or empty, no aircraft filter applies. At most 1000 entries"
                                     },
                                     "minimumFlightTime": {
                                         "type": "number",
@@ -351,7 +354,7 @@
                         }
                     },
                     "400": {
-                        "description": "400 - Missing or empty departureAirports (message departureAirports must be a non-empty array), a distance or flight time filter that is not a number, or a malformed cursor (message Invalid cursor) (`invalid_request`)",
+                        "description": "400 - Missing or empty departureAirports (message departureAirports must be a non-empty array), a departureAirports, arrivalAirports or aircraft list over 1000 entries (message <name> may hold at most 1000 entries), a distance or flight time filter that is not a number, or a malformed cursor (message Invalid cursor) (`invalid_request`)",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -1031,12 +1034,11 @@
                         }
                     },
                     "400": {
-                        "description": "400 - Invalid type",
+                        "description": "400 - Invalid type, or a flight type other than P or C (`invalid_request`)",
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "type": "object",
-                                    "$ref": "#/components/schemas/Error"
+                                    "$ref": "#/components/schemas/Refusal"
                                 }
                             }
                         }
@@ -1276,7 +1278,7 @@
         "/flights/update": {
             "post": {
                 "summary": "Update Flight",
-                "description": "Update a booked or created flight. The ACARS client is named from the User-Agent (see flights/complete). Values phpVMS 5 has no column for (ias, verticalSpeed, altitudeAgl, transponder, autopilot, fuelFlow, fuel, simTime, flightTime, distanceFlown) are ignored",
+                "description": "Update a booked or created flight. The ACARS client is named from the User-Agent (see flights/complete). Values phpVMS 5 has no column for are ignored: uuid, simVersion, ias, verticalSpeed, altitudeAgl, mach, headingTrue, headingMagnetic, pitch, bank, transponder, autopilot, fuelFlow, fuel, simTime, flightTime, distanceFlown, and any other value not described here",
                 "requestBody": {
                     "content": {
                         "application/json": {
@@ -1988,12 +1990,11 @@
                         }
                     },
                     "400": {
-                        "description": "400 - The session was not provided or was not the correct type",
+                        "description": "400 - The session was not provided, was not the correct type or is not three dot-separated parts (`invalid_request`)",
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "type": "object",
-                                    "$ref": "#/components/schemas/Error"
+                                    "$ref": "#/components/schemas/Refusal"
                                 }
                             }
                         }
@@ -2093,12 +2094,11 @@
                         }
                     },
                     "400": {
-                        "description": "400 - The username or password was not provided or was not the correct type",
+                        "description": "400 - The username or password was not provided or was not the correct type (`invalid_request`)",
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "type": "object",
-                                    "$ref": "#/components/schemas/Error"
+                                    "$ref": "#/components/schemas/Refusal"
                                 }
                             }
                         }
@@ -2251,7 +2251,7 @@
                         "schema": {
                             "type": "string"
                         },
-                        "description": "The ETag of the list the client already holds; several may be given, separated by commas, and a W/ prefix is ignored. When one matches the current list, the answer is 304 with no body."
+                        "description": "The ETag of the list the client already holds; several may be given, separated by commas, and a W/ prefix and a -gzip, -br or -deflate suffix inside the quotes (added by a compressing web server) are ignored. When one matches the current list, the answer is 304 with no body."
                     }
                 ],
                 "responses": {
@@ -2335,7 +2335,7 @@
                         "schema": {
                             "type": "string"
                         },
-                        "description": "The ETag of the list the client already holds; several may be given, separated by commas, and a W/ prefix is ignored. When one matches the current list, the answer is 304 with no body."
+                        "description": "The ETag of the list the client already holds; several may be given, separated by commas, and a W/ prefix and a -gzip, -br or -deflate suffix inside the quotes (added by a compressing web server) are ignored. When one matches the current list, the answer is 304 with no body."
                     }
                 ],
                 "responses": {
@@ -2654,7 +2654,7 @@
                         }
                     },
                     "400": {
-                        "description": "400 - A filter of the wrong type, or an unknown status (`invalid_request`)",
+                        "description": "400 - A filter of the wrong type, an airport filter that is not printable ASCII, or an unknown status (`invalid_request`)",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -3043,7 +3043,7 @@
                             "type": "string",
                             "pattern": "^((0?[1-9]|[1-2]\\d|3[0-6])[LCR]?)|([A-Z]{5})|([A-Z]{3})|([A-Z]{1-3})$"
                         },
-                        "description": "flights/search and flights/search/arrivals send an empty array for a schedule without a route; flights/bookings leaves the key out"
+                        "description": "An empty array for a schedule without a route"
                     },
                     "aircraft": {
                         "oneOf": [
@@ -3082,7 +3082,7 @@
                         "type": "number",
                         "format": "float",
                         "minimum": 0,
-                        "description": "In decimal hours (phpVMS 5 stores 2.30 for 2 h 30, sent as 2.5); flights/search and flights/search/arrivals round it to 2 decimals"
+                        "description": "In decimal hours (phpVMS 5 stores 2.30 for 2 h 30, sent as 2.5), rounded to 2 decimals"
                     },
                     "daysOfWeek": {
                         "type": "array",
