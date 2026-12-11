@@ -11,8 +11,11 @@ assertData($_POST, array('bidID'=>'int'));
 $bid = requirePilotBid($database, $pilotID, $_POST['bidID']);
 $bidID = intval($bid['bidid']);
 
-SchedulesData::removeBid($bidID);
-// removeBid finds the schedule through a join on its aircraft, so it misses one whose aircraft is gone.
+// removeBid finds the bid through a join on the schedule's aircraft and raises a notice when that row is gone.
+if(SchedulesData::getBid($bidID))
+    SchedulesData::removeBid($bidID);
+else
+    $database->execute('DELETE FROM ' . dbPrefix . 'bids WHERE bidid = ? AND pilotid = ?', array($bidID, $pilotID));
 $database->execute('UPDATE ' . dbPrefix . 'schedules SET bidid = 0 WHERE id = ? AND bidid = ?', array($bid['routeid'], $bidID));
 
 $database->execute('DELETE FROM ' . dbPrefix . 'schedules WHERE id = ? AND enabled = 0 AND notes = "smartCARS Charter Flight"', array($bid['routeid']));

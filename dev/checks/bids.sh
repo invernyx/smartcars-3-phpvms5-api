@@ -149,3 +149,33 @@ clear_config
 if [ "$(sql 'SELECT COUNT(*) FROM phpvms_schedules')" != "$schedules_before" ]; then
     fail "the refused charter left its schedule"
 fi
+
+check "unbooking a charter deletes its schedule and its bid"
+request POST flights/charter "$(charter_body VMS460 KJFK 1)" "$pilot1"
+expect_status 200
+charter_bid=$(printf '%s' "$BODY" | jq -r '.bidID')
+charter_schedule=$(sql "SELECT routeid FROM phpvms_bids WHERE bidid = '$charter_bid'")
+request POST flights/unbook "{\"bidID\":$charter_bid}" "$pilot1"
+expect_status 200
+expect_empty_body
+if [ "$(sql "SELECT COUNT(*) FROM phpvms_schedules WHERE id = '$charter_schedule'")" != 0 ]; then
+    fail "the charter schedule $charter_schedule is still there"
+fi
+if [ "$(sql "SELECT COUNT(*) FROM phpvms_bids WHERE bidid = '$charter_bid'")" != 0 ]; then
+    fail "the charter bid is still there"
+fi
+
+check "unbook removes a bid whose schedule's aircraft is gone"
+request POST flights/book '{"flightID":"2"}' "$pilot1"
+expect_status 200
+orphan_bid=$(printf '%s' "$BODY" | jq -r '.bidID')
+sql "UPDATE phpvms_schedules SET aircraft = '99' WHERE id = 2"
+request POST flights/unbook "{\"bidID\":$orphan_bid}" "$pilot1"
+expect_status 200
+expect_empty_body
+if [ "$(sql "SELECT COUNT(*) FROM phpvms_bids WHERE bidid = '$orphan_bid'")" != 0 ]; then
+    fail "the bid is still there"
+fi
+if [ "$(sql 'SELECT bidid FROM phpvms_schedules WHERE id = 2')" != 0 ]; then
+    fail "phpvms_schedules.bidid of schedule 2 is not 0"
+fi
