@@ -37,6 +37,8 @@ services:
       - ../.htaccess:/var/www/html/smartcars/.htaccess:ro
       - ../smartcars-config.sample.php:/var/www/html/smartcars/smartcars-config.sample.php:ro
       - ../2.0.0:/var/www/html/smartcars/2.0.0:ro
+      # The dev test key for signed sample analyses, beside smartcars-config.php; the release archive never holds it.
+      - ./analysis-test-key.pem:/var/www/html/smartcars/smartcars-analysis-test-key.pem:ro
       - ./.phpvms/overrides:/var/www/overrides:ro
 
   checks:
