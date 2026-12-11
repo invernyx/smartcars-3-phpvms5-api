@@ -69,3 +69,7 @@ dev/build-release.sh 2.0.0
 ```
 
 Writes `dist/smartcars-phpvms5-api-2.0.0.zip` with `api.php`, `.htaccess`, `smartcars-config.sample.php` when present, `LICENSE`, `README.md` and the version folder, taken from the committed `HEAD`. It refuses when another version folder exists or when those paths have uncommitted or untracked changes.
+
+## Signed sample analyses
+
+`dev/checks/analyses.sh` uploads analyses signed like smartCARS's (`dev/checks/analysis-samples/`). They are signed with a test key whose public half, `dev/analysis-test-key.pem`, the `web` container mounts as `smartcars/smartcars-analysis-test-key.pem`, beside `smartcars-config.php`; the module trusts a key there besides the bundled one, and logs that it does. `dev/make-analysis-samples.sh` makes a new key and signs the samples again (it needs `openssl` and `jq`); the private half is deleted when it ends, so no private key is kept anywhere. `dev/build-release.sh` refuses an archive that holds a `.pem` file.
