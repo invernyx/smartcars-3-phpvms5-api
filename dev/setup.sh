@@ -40,10 +40,10 @@ Config::Set('USE_CRON', true);
 Config::Set('CHECK_RELEASE_VERSION', false);
 Config::Set('CHECK_BETA_VERSION', false);
 
-// phpVMS core raises notices on every request; drop those so the module's own notices are the ones that reach the checks.
+// phpVMS core raises notices on every request, and warnings on PHP 7.4; drop those so the module's own notices and warnings are the ones that reach the checks.
 set_error_handler(function ($level, $message, $file) {
     $isCoreFile = strpos($file, '/var/www/html/smartcars/') !== 0;
-    return $isCoreFile && in_array($level, array(E_NOTICE, E_STRICT, E_DEPRECATED, E_USER_NOTICE, E_USER_DEPRECATED), true);
+    return $isCoreFile && in_array($level, array(E_NOTICE, E_STRICT, E_DEPRECATED, E_USER_NOTICE, E_USER_DEPRECATED, E_WARNING, E_USER_WARNING), true);
 });
 
 // Written by dev/checks/lib.sh set_config; loaded last so it wins over app.config.php and the lines above.
