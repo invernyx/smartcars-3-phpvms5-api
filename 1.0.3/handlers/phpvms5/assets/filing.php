@@ -5,7 +5,8 @@ define('BID_LOCK_TIMEOUT_SECONDS', 10);
 
 function withBidLock(Database $database, $bidId, callable $work)
 {
-    $lockName = 'smartcars_bid_' . intval($bidId);
+    // GET_LOCK names are server-wide, so the database name keeps two sites on one MySQL server apart.
+    $lockName = 'smartcars_' . substr(md5(dbName), 0, 8) . '_bid_' . intval($bidId);
     $lock = $database->fetch('SELECT GET_LOCK(?, ?) AS isObtained', array($lockName, BID_LOCK_TIMEOUT_SECONDS));
     if ($lock === null)
         error(500, 'The flight could not be locked');
@@ -14,7 +15,11 @@ function withBidLock(Database $database, $bidId, callable $work)
 
     // A refusal inside $work exits without coming back here; MySQL releases the lock when the request's connection closes.
     $result = $work();
-    $database->fetch('SELECT RELEASE_LOCK(?)', array($lockName));
+    try {
+        $database->fetch('SELECT RELEASE_LOCK(?)', array($lockName));
+    } catch (Exception $e) {
+        error_log('smartCARS: the lock on bid ' . intval($bidId) . ' could not be released: ' . $e->getMessage());
+    }
     return $result;
 }
 
@@ -44,10 +49,20 @@ function otherBidsOnFlight(Database $database, $pilotId, $bidId, $code, $flightN
     return $bids;
 }
 
+function fetchAfterFiling(Database $database, $query, $parameters)
+{
+    try {
+        return $database->fetch($query, $parameters);
+    } catch (Exception $e) {
+        error_log('smartCARS: ' . $query . ' failed: ' . $e->getMessage());
+        return null;
+    }
+}
+
 function restoreRemovedBids(Database $database, array $bids)
 {
     foreach ($bids as $bid) {
-        $remaining = $database->fetch('SELECT bidid FROM ' . dbPrefix . 'bids WHERE bidid = ?', array($bid['bidid']));
+        $remaining = fetchAfterFiling($database, 'SELECT bidid FROM ' . dbPrefix . 'bids WHERE bidid = ?', array($bid['bidid']));
         if ($remaining === null) {
             error_log('smartCARS: bid ' . $bid['bidid'] . ' could not be checked after filing');
             continue;
@@ -55,7 +70,12 @@ function restoreRemovedBids(Database $database, array $bids)
         if ($remaining !== array())
             continue;
         // A complete of that bid running at the same time filed it.
-        if (filedPirepId($database, $bid['pilotid'], $bid['bidid']) !== null)
+        $filed = fetchAfterFiling($database, 'SELECT pirepID FROM smartCARS3_FiledFlights WHERE pilotID = ? AND bidID = ?', array($bid['pilotid'], $bid['bidid']));
+        if ($filed === null) {
+            error_log('smartCARS: bid ' . $bid['bidid'] . ' was not restored: its filing could not be checked');
+            continue;
+        }
+        if ($filed !== array())
             continue;
         runModuleStatement($database, 'INSERT INTO ' . dbPrefix . 'bids (bidid, pilotid, routeid, dateadded) VALUES (?, ?, ?, ?)', array($bid['bidid'], $bid['pilotid'], $bid['routeid'], $bid['dateadded']));
         runModuleStatement($database, 'UPDATE ' . dbPrefix . 'schedules SET bidid = ? WHERE id = ? AND bidid = 0', array($bid['bidid'], $bid['routeid']));

@@ -193,3 +193,31 @@ fi
 if [ "$(sql "SELECT bidid FROM phpvms_schedules WHERE id = 50")" != 0 ]; then
     fail "schedule 50 still points at the filed bid"
 fi
+
+check "flights/complete answers flight_busy while this site's lock on the bid is held"
+sql "UPDATE phpvms_pireps SET submitdate = submitdate - INTERVAL 1 DAY"
+busy_bid=$(book 1 2)
+lock_name="smartcars_$(printf '%s' phpvms | md5sum | cut -c1-8)_bid_$busy_bid"
+sql "SELECT GET_LOCK('$lock_name', 0), SLEEP(15)" > /dev/null &
+lock_holder=$!
+sleep 1
+request POST flights/complete "$(complete_body "$busy_bid")" "$session"
+expect_status 409
+expect_json .code flight_busy
+kill "$lock_holder" 2> /dev/null
+wait "$lock_holder" 2> /dev/null
+sql "DELETE FROM phpvms_bids WHERE bidid = $busy_bid"
+
+check "a database error after the PIREP is filed still answers the PIREP"
+sql "UPDATE phpvms_pireps SET submitdate = submitdate - INTERVAL 1 DAY"
+sql "DELETE FROM phpvms_bids WHERE pilotid = 1"
+broken_first_leg=$(book 1 1)
+broken_second_leg=$(book 1 50)
+sql "DROP TABLE smartCARS3_FiledFlights, smartCARS3_BidAircraft, smartCARS3_OngoingFlights, smartCARS3_FlightData"
+request POST flights/complete "$(complete_body "$broken_second_leg")" "$session"
+expect_status 200
+expect_json .pirepID "$(sql 'SELECT MAX(pirepid) FROM phpvms_pireps WHERE pilotid = 1')"
+if [ "$(sql "SELECT COUNT(*) FROM phpvms_bids WHERE bidid = $broken_second_leg")" != 0 ]; then
+    fail "the filed bid $broken_second_leg is still booked"
+fi
+sql "DROP TABLE smartCARS3_Schema"

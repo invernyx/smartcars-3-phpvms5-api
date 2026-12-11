@@ -67,7 +67,7 @@ $pirepID = withBidLock($database, $bidID, function () use ($database, $pilotID, 
         $pirepID = intval(PIREPData::$pirepid);
     } else {
         // phpVMS took it for a duplicate of an earlier PIREP (PIREP_CHECK_DUPLICATE) and inserted nothing.
-        $earlier = $database->fetch('SELECT pirepid FROM ' . dbPrefix . 'pireps WHERE pilotid=? AND code=? AND flightnum=? ORDER BY pirepid DESC LIMIT 1', array($pilotID, $route['code'], $route['flightnum']));
+        $earlier = fetchAfterFiling($database, 'SELECT pirepid FROM ' . dbPrefix . 'pireps WHERE pilotid=? AND code=? AND flightnum=? ORDER BY pirepid DESC LIMIT 1', array($pilotID, $route['code'], $route['flightnum']));
         if ($earlier === null || $earlier === array())
             error(500, 'Failed submitting PIREP');
         $pirepID = intval($earlier[0]['pirepid']);
@@ -77,19 +77,19 @@ $pirepID = withBidLock($database, $bidID, function () use ($database, $pilotID, 
     runModuleStatement($database, 'UPDATE ' . dbPrefix . 'schedules SET bidid=0 WHERE id=? AND bidid=?', array($bids[0]['routeid'], $bidID));
     restoreRemovedBids($database, $otherBids);
 
-    $locationData = $database->fetch('SELECT heading, latitude, longitude FROM smartCARS3_OngoingFlights WHERE pilotID=? AND bidID=? ORDER BY timestamp DESC', array($pilotID, $bidID));
+    $locationData = fetchAfterFiling($database, 'SELECT heading, latitude, longitude FROM smartCARS3_OngoingFlights WHERE pilotID=? AND bidID=? ORDER BY timestamp DESC', array($pilotID, $bidID));
     if ($locationData === null) {
         error_log('smartCARS: the locations of bid ' . $bidID . ' could not be read');
         $locationData = array();
     }
 
-    $database->execute('DELETE FROM smartCARS3_BidAircraft WHERE bidid=?', array($bidID));
+    runModuleStatement($database, 'DELETE FROM smartCARS3_BidAircraft WHERE bidid=?', array($bidID));
 
     if ($route['notes'] === 'smartCARS Charter Flight')
-        $database->execute('DELETE FROM ' . dbPrefix . 'schedules WHERE id=?', array($bids[0]['routeid']));
+        runModuleStatement($database, 'DELETE FROM ' . dbPrefix . 'schedules WHERE id=?', array($bids[0]['routeid']));
 
-    $database->execute('INSERT INTO smartCARS3_FlightData (pilotID, pirepID, locations, log) VALUES (?, ?, ?, ?)', array($pilotID, $pirepID, gzencode(json_encode($locationData)), gzencode(json_encode($flightData))));
-    $database->execute('DELETE FROM smartCARS3_OngoingFlights WHERE pilotID=? AND bidID=?', array($pilotID, $bidID));
+    runModuleStatement($database, 'INSERT INTO smartCARS3_FlightData (pilotID, pirepID, locations, log) VALUES (?, ?, ?, ?)', array($pilotID, $pirepID, gzencode(json_encode($locationData)), gzencode(json_encode($flightData))));
+    runModuleStatement($database, 'DELETE FROM smartCARS3_OngoingFlights WHERE pilotID=? AND bidID=?', array($pilotID, $bidID));
     return $pirepID;
 });
 
