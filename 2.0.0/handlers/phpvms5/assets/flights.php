@@ -122,11 +122,22 @@ function requestedFlight(Database $database, $pilotId, array $input)
     if ($uuid === null && $bidId !== null) {
         $row = openBidFlight($database, $pilotId, $bidId);
         if ($row !== null)
-            return array('row' => $row, 'bidID' => $bidId, 'isUuidSent' => false);
+            return array('row' => $row, 'bidID' => $bidId, 'isUuidSent' => false, 'isBidSent' => true);
     }
     $resolved = resolveFlight($database, $pilotId, $uuid, $bidId);
     $resolved['isUuidSent'] = $uuid !== null;
+    $resolved['isBidSent'] = $bidId !== null;
     return $resolved;
+}
+
+function lockedRequestedRow(Database $database, $pilotId, array $resolved)
+{
+    if ($resolved['row'] === null)
+        return null;
+    // A row found by its bid alone may have been closed by a call that held the lock first: the bid path then answers.
+    if (!$resolved['isUuidSent'])
+        return openBidFlight($database, $pilotId, $resolved['bidID']);
+    return lockedFlightRow($database, $pilotId, $resolved['row']);
 }
 
 function readRows(Database $database, $query, array $parameters)
@@ -145,7 +156,7 @@ function readRows(Database $database, $query, array $parameters)
 
 function openBidFlight(Database $database, $pilotId, $bidId)
 {
-    $rows = readRows($database, "SELECT * FROM smartCARS3_Flights WHERE pilotID = ? AND bidID = ? AND state = 'open' ORDER BY createdAt DESC LIMIT 1", array(intval($pilotId), intval($bidId)));
+    $rows = readRows($database, "SELECT * FROM smartCARS3_Flights WHERE pilotID = ? AND bidID = ? AND state = 'open' ORDER BY createdAt DESC, updatedAt DESC, uuid DESC LIMIT 1", array(intval($pilotId), intval($bidId)));
     if ($rows === null)
         error(500, 'The flight could not be checked');
     return $rows === array() ? null : $rows[0];

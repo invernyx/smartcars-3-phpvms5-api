@@ -18,7 +18,7 @@ function completeBookedFlight(Database $database, array $pilot, $pilotID, array 
     assertData($input, array('aircraft' => 'int'));
     $bidID = $flight['bidID'];
     return withFlightLock($database, $flight, function () use ($database, $pilot, $pilotID, $flight, $input, $bidID, $userAgent) {
-        $row = $flight['row'] === null ? null : lockedFlightRow($database, $pilotID, $flight['row']);
+        $row = lockedRequestedRow($database, $pilotID, $flight);
         if ($row !== null && $row['state'] === 'filed' && $row['pirepID'] !== null)
             return intval($row['pirepID']);
         if ($row !== null && $row['state'] !== 'open')

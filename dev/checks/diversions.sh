@@ -323,3 +323,37 @@ pirep=$(printf '%s' "$BODY" | jq -r .pirepID)
 request POST flights/divert "$(divert_body "$older" KDCA)" "$session"
 expect_status 409
 expect_json .code flight_not_in_progress
+
+check "a cancel that sends the bidID of an unbooked started flight answers no_active_flight as in 2.0.0"
+bid=$(book 1 2)
+uuid=$(start_flight "$bid" "$session")
+request POST flights/unbook "{\"bidID\":$bid}" "$session"
+expect_status 200
+request POST flights/cancel "{\"bidID\":$bid}" "$session"
+expect_status 404
+expect_json .code no_active_flight
+bid=$(book 1 2)
+uuid=$(start_flight "$bid" "$session")
+request POST flights/unbook "{\"bidID\":$bid}" "$session"
+request POST flights/cancel "{\"uuid\":\"$uuid\",\"bidID\":$bid}" "$session"
+expect_status 404
+expect_json .code no_active_flight
+
+check "a cancel by uuid alone of an unbooked started flight answers 200 and cancels the row"
+bid=$(book 1 2)
+uuid=$(start_flight "$bid" "$session")
+request POST flights/unbook "{\"bidID\":$bid}" "$session"
+request POST flights/cancel "{\"uuid\":\"$uuid\"}" "$session"
+expect_status 200
+[ "$(flight_row "$uuid")" = "$(printf 'cancelled\tNULL\tNULL')" ] || fail "unexpected flight row: $(flight_row "$uuid")"
+
+check "openBidFlight breaks a same-second tie by the latest update"
+bid=$(book 1 2)
+first=$(start_flight "$bid" "$session")
+second=$(start_flight "$bid" "$session")
+sql "UPDATE smartCARS3_Flights SET createdAt = 1000000000, updatedAt = IF(uuid = '$first', 1000000100, 1000000050) WHERE uuid IN ('$first', '$second')"
+request POST flights/update "$(update_body "{\"bidID\":$bid}")" "$session"
+expect_status 200
+[ "$(sql "SELECT uuid FROM smartCARS3_OngoingFlights WHERE bidID = $bid")" = "$first" ] || fail "the position went to $(sql "SELECT uuid FROM smartCARS3_OngoingFlights WHERE bidID = $bid"), expected $first"
+request POST flights/cancel "{\"bidID\":$bid}" "$session"
+sql "DELETE FROM phpvms_bids WHERE bidid = $bid"
