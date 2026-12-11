@@ -20,12 +20,12 @@ signed_upload() {
 
 session=$(login 1 password)
 session7=$(login 7 password)
-for pirep in 101 102 103 104; do
+for pirep in 101 102 103 104 105; do
     owner=1
     [ "$pirep" = 104 ] && owner=7
     sql "INSERT INTO phpvms_pireps (pirepid, pilotid, code, flightnum, depicao, arricao, route, route_details, aircraft, flighttime, flighttime_stamp, distance, landingrate, submitdate, modifieddate, accepted, log, \`load\`, fuelused, price, pilotpay, expenses, expenselist, revenue, source, exported, rawdata) VALUES ($pirep, $owner, 'VMS', '100', 'KJFK', 'KBOS', '', '', '1', '1.15', '01:15:00', 163, -120, NOW(), NOW(), 0, '', 120, 3500, 150, 18, 0, '', 0, 'smartCARS', 0, '')"
 done
-sql "INSERT INTO smartCARS3_PirepData (pirepID, pilotID, filedAt, trackingID) VALUES (101, 1, UNIX_TIMESTAMP(), 'AnTrack00001'), (103, 1, UNIX_TIMESTAMP(), 'antrack00001'), (104, 7, UNIX_TIMESTAMP(), 'AnTrack00001')"
+sql "INSERT INTO smartCARS3_PirepData (pirepID, pilotID, filedAt, trackingID) VALUES (101, 1, UNIX_TIMESTAMP(), 'AnTrack00001'), (103, 1, UNIX_TIMESTAMP(), 'antrack00001'), (104, 7, UNIX_TIMESTAMP(), 'AnTrack00001'), (105, 1, UNIX_TIMESTAMP(), NULL)"
 landing=$(cat "$SAMPLES/landing.json")
 takeoff=$(cat "$SAMPLES/takeoff.json")
 
@@ -134,8 +134,8 @@ expect_json '.[0].takeoffAnalysis.rotation | type' object
 expect_json '.[0].signedLandingAnalysis.payload' "$(printf '%s' "$landing" | jq -r .payload)"
 expect_json '.[0].signedTakeoffAnalysis.signature' "$(printf '%s' "$takeoff" | jq -r .signature)"
 
-check "A signed analysis on a PIREP with another or no stored tracking id is stored unverified and answered 200"
-for pirep in 103 102; do
+check "A signed analysis on a PIREP with another, a NULL or no stored tracking id is stored unverified and answered 200"
+for pirep in 103 105 102; do
     request POST pireps/analyses "$(signed_upload $pirep "$landing" "$takeoff")" "$session"
     expect_status 200
     expect_row $pirep "landingVerified, takeoffVerified, touchdownRateFpm, landingGrade, takeoffAnalysis" "$(printf '0\t0\t-500.00\tFirm\t{"source":"unsigned-takeoff"}')"
