@@ -238,7 +238,7 @@ check "a value its column cannot hold is stored as NULL and the rest of the row 
 pf_age_pireps
 bid=$(pf_book 1 1)
 long_network=$(printf 'N%.0s' $(seq 1 33))
-out_of_range=$(jq -nc --arg network "$long_network" '{score: 70, cruiseLevel: 1e12, blockFuel: 1e39, zfw: 120000, blockTime: 1e12, passengers: 1e12, cargo: 1e39, blockOffTime: "0999-01-01T00:00:00Z", blockOnTime: "2026-12-01T11:00:00Z", network: $network, simVersion: "MSFS 🚀", distanceFlown: 100000}')
+out_of_range=$(jq -nc --arg network "$long_network" '{score: 70, cruiseLevel: 1e12, blockFuel: 1e39, zfw: 120000, blockTime: 1e12, passengers: 1e12, cargo: 1e39, blockOffTime: "0999-01-01T00:00:00Z", blockOnTime: "2026-12-01T11:00:00Z", network: $network, simVersion: "MSFS \ud83d\ude80", distanceFlown: 100000}')
 request POST flights/complete "$(pf_complete_body "$bid" "$out_of_range")" "$session" "$SC4_AGENT"
 expect_status 200
 pirep=$(printf '%s' "$BODY" | jq -r .pirepID)
