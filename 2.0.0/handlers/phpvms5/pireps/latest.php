@@ -1,22 +1,27 @@
 <?php
-$query = 'SELECT pirepid as id,
-submitdate as submitDate,
-code as airlineCode,
-flightnum as number,
-route,
-distance,
-flighttype as flightType,
-depicao as departureAirport,
-arricao as arrivalAirport,
-aircraft,
+require_once __DIR__ . '/../assets/units.php';
+
+$query = 'SELECT p.pirepid as id,
+p.submitdate as submitDate,
+p.code as airlineCode,
+p.flightnum as number,
+p.route,
+p.distance,
+p.flighttype as flightType,
+p.depicao as departureAirport,
+p.arricao as arrivalAirport,
+p.aircraft,
 CASE
-    WHEN accepted=0 THEN "Pending"
-    WHEN accepted=1 THEN "Accepted"
-    WHEN accepted=2 THEN "Rejected"
+    WHEN p.accepted=0 THEN "Pending"
+    WHEN p.accepted=1 THEN "Accepted"
+    WHEN p.accepted=2 THEN "Rejected"
 END AS status,
-flighttime as flightTime,
-landingrate as landingRate,
-fuelused as fuelUsed FROM ' . dbPrefix . 'pireps WHERE pilotid=:pilotid ORDER BY submitdate DESC LIMIT 1';
+p.flighttime as flightTime,
+p.landingrate as landingRate,
+p.fuelused as fuelUsed,
+d.score FROM ' . dbPrefix . 'pireps AS p
+LEFT JOIN smartCARS3_PirepData AS d ON d.pirepID = p.pirepid
+WHERE p.pilotid=:pilotid AND p.accepted IN (0, 1, 2) ORDER BY p.submitdate DESC LIMIT 1';
 $parameters = array(':pilotid' => $pilotID);
 $results = $database->fetch($query, $parameters);
 
@@ -32,6 +37,10 @@ foreach($results as $index=>$result)
     if(is_numeric($result['aircraft'])) {
         $results[$index]['aircraft'] = intval($result['aircraft']);
     }
+
+    $results[$index]['distance'] = round(distanceToNm($result['distance']), 1);
+    $score = intval($result['score']);
+    $results[$index]['score'] = $score > 0 ? min($score, 100) : null;
 }
 echo(json_encode($results));
 ?>

@@ -8,6 +8,26 @@ function siteURL()
     );
 }
 
+define('PILOT_EXTENSIONS_MAX_BYTES', 16384);
+
+function pilotExtensions(Database $database, $pilotId)
+{
+    $values = $database->fetch('SELECT f.title, v.value FROM ' . dbPrefix . 'fieldvalues AS v INNER JOIN ' . dbPrefix . 'customfields AS f ON f.fieldid = v.fieldid WHERE v.pilotid = ? AND v.value IS NOT NULL AND v.value <> \'\' ORDER BY f.fieldid', array($pilotId));
+    if ($values === null) {
+        error_log('smartCARS: the custom fields of pilot ' . intval($pilotId) . ' could not be read');
+        return null;
+    }
+    $fields = array();
+    foreach ($values as $value)
+        $fields[$value['title']] = $value['value'];
+    if ($fields === array())
+        return null;
+    // An object even when every title is numeric, which json_encode would turn into a list.
+    $extensions = array('fields' => (object) $fields);
+    $json = json_encode($extensions);
+    return $json === false || strlen($json) > PILOT_EXTENSIONS_MAX_BYTES ? null : $extensions;
+}
+
 function pilotProfile(Database $database, array $pilot, $session, $expiry)
 {
     $dbid = intval($pilot['pilotid']);
@@ -35,7 +55,7 @@ function pilotProfile(Database $database, array $pilot, $session, $expiry)
     if (file_exists(webRoot . $avatarFile))
         $avatar = siteURL() . $avatarFile;
 
-    return array(
+    $profile = array(
         'dbID' => $dbid,
         'pilotID' => $pilotid,
         'firstName' => $pilot['firstname'],
@@ -48,4 +68,8 @@ function pilotProfile(Database $database, array $pilot, $session, $expiry)
         'session' => $session,
         'expiry' => $expiry,
     );
+    $extensions = pilotExtensions($database, $dbid);
+    if ($extensions !== null)
+        $profile['extensions'] = $extensions;
+    return $profile;
 }
