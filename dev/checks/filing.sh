@@ -1,0 +1,159 @@
+b64() {
+    printf '%s' "$1" | base64 | tr -d '\n'
+}
+
+book() {
+    sql "INSERT INTO phpvms_bids (pilotid, routeid, dateadded) VALUES ($1, $2, NOW()); SELECT LAST_INSERT_ID();"
+}
+
+update_body() {
+    jq -nc --argjson bid "$1" '{bidID: $bid, timeRemaining: 0.5, latitude: 42.36, longitude: -71.0, heading: 45, altitude: 1200, groundSpeed: 140, distanceRemaining: 5, route: ["DCT"], phase: "approach", network: "offline", aircraft: 1}'
+}
+
+complete_body() {
+    local bid="$1" log="${2:-$(b64 $'Boarding\nLanded')}" data="${3:-$(b64 '[{"event":"landed"}]')}"
+    jq -nc --argjson bid "$bid" --arg log "$log" --arg data "$data" '{bidID: $bid, aircraft: 1, remainingLoad: 120, flightTime: 1.25, landingRate: -150, fuelUsed: 3500, route: ["DCT"], flightLog: $log, flightData: $data, comments: ""}'
+}
+
+pirep_count() {
+    sql "SELECT COUNT(*) FROM phpvms_pireps WHERE pilotid = $1 AND code = 'VMS' AND flightnum = '$2'"
+}
+
+# phpVMS answers a second PIREP for the same flight within PIREP_TIME_CHECK minutes with the first one;
+# the seed's PIREP 1 is VMS100, so move it out of that window.
+sql "UPDATE phpvms_pireps SET submitdate = submitdate - INTERVAL 1 DAY"
+
+session=$(login 1 password)
+bid=$(book 1 1)
+request POST flights/update "$(update_body "$bid")" "$session"
+
+check "flights/complete files the flight and answers its PIREP"
+request POST flights/complete "$(complete_body "$bid")" "$session"
+expect_status 200
+expect_json .pirepID "$(sql 'SELECT MAX(pirepid) FROM phpvms_pireps WHERE pilotid = 1')"
+filed_pirep=$(printf '%s' "$BODY" | jq -r .pirepID)
+
+check "a retried flights/complete answers the same PIREP and files nothing more"
+request POST flights/complete "$(complete_body "$bid")" "$session"
+expect_status 200
+expect_json .pirepID "$filed_pirep"
+if [ "$(pirep_count 1 100)" != 2 ]; then
+    fail "pilot 1 has $(pirep_count 1 100) VMS100 PIREPs, expected 2 (the seed's and this one)"
+fi
+
+check "flights/cancel for a filed flight is refused"
+request POST flights/cancel "{\"bidID\": $bid}" "$session"
+expect_status 409
+expect_json .code flight_already_filed
+
+check "flights/cancel for an unknown bid answers no_active_flight"
+request POST flights/cancel '{"bidID": 999}' "$session"
+expect_status 404
+expect_json .code no_active_flight
+
+check "flights/update for a filed flight answers 200 and changes nothing"
+before=$(sql 'SELECT * FROM phpvms_acarsdata')
+request POST flights/update "$(update_body "$bid")" "$session"
+expect_status 200
+if [ "$(sql 'SELECT * FROM phpvms_acarsdata')" != "$before" ]; then
+    fail "phpvms_acarsdata changed"
+fi
+
+check "flights/update for an unknown bid answers no_active_flight"
+request POST flights/update "$(update_body 999)" "$session"
+expect_status 404
+expect_json .code no_active_flight
+
+check "flights/complete for an unknown bid answers no_active_flight"
+request POST flights/complete "$(complete_body 999)" "$session"
+expect_status 404
+expect_json .code no_active_flight
+
+bid2=$(book 1 2)
+
+check "flights/complete with flightData that is not base64 is refused"
+request POST flights/complete "$(complete_body "$bid2" "" '%%%not base64%%%')" "$session"
+expect_status 422
+expect_json .code invalid_request
+
+check "flights/complete with flightData that is not a JSON array is refused"
+request POST flights/complete "$(complete_body "$bid2" "" "$(b64 'not json')")" "$session"
+expect_status 422
+expect_json .code invalid_request
+
+check "flights/complete with a flightLog that is not base64 is refused"
+request POST flights/complete "$(complete_body "$bid2" '%%%not base64%%%')" "$session"
+expect_status 422
+expect_json .code invalid_request
+if [ "$(pirep_count 1 200)" != 0 ]; then
+    fail "a refused complete filed a PIREP"
+fi
+
+check "flights/cancel for an ongoing flight clears its positions"
+request POST flights/update "$(update_body "$bid2")" "$session"
+request POST flights/cancel "{\"bidID\": $bid2}" "$session"
+expect_status 200
+if [ "$(sql "SELECT COUNT(*) FROM smartCARS3_OngoingFlights WHERE bidID = $bid2")" != 0 ]; then
+    fail "the flight's positions are still stored"
+fi
+
+check "flights/complete with no flights/update before it files the flight"
+request POST flights/complete "$(complete_body "$bid2")" "$session"
+expect_status 200
+expect_json .pirepID "$(sql "SELECT MAX(pirepid) FROM phpvms_pireps WHERE pilotid = 1 AND flightnum = '200'")"
+if [ "$(pirep_count 1 200)" != 1 ]; then
+    fail "pilot 1 has $(pirep_count 1 200) VMS200 PIREPs, expected 1"
+fi
+
+check "a second bid on a flight phpVMS treats as a duplicate answers and records the earlier PIREP"
+bid3=$(book 1 1)
+request POST flights/complete "$(complete_body "$bid3")" "$session"
+expect_status 200
+expect_json .pirepID "$filed_pirep"
+if [ "$(pirep_count 1 100)" != 2 ]; then
+    fail "pilot 1 has $(pirep_count 1 100) VMS100 PIREPs, expected 2"
+fi
+if [ "$(sql "SELECT pirepID FROM smartCARS3_FiledFlights WHERE pilotID = 1 AND bidID = $bid3")" != "$filed_pirep" ]; then
+    fail "the bid is not recorded with PIREP $filed_pirep"
+fi
+
+check "two flights/complete sent at once file one PIREP"
+sql "UPDATE phpvms_pireps SET submitdate = submitdate - INTERVAL 1 DAY"
+bid4=$(book 1 2)
+body=$(complete_body "$bid4")
+for n in 1 2; do
+    curl -s -o "/tmp/concurrent-$n" -w '%{http_code}' -X POST -H 'Content-Type: application/json' \
+        -H "Authorization: Bearer $session" --data "$body" "$MODULE_URL/flights/complete" > "/tmp/concurrent-$n.status" &
+done
+wait
+if [ "$(pirep_count 1 200)" != 2 ]; then
+    fail "pilot 1 has $(pirep_count 1 200) VMS200 PIREPs, expected 2 (one per bid)"
+fi
+statuses="$(cat /tmp/concurrent-1.status) $(cat /tmp/concurrent-2.status)"
+case "$statuses" in
+    "200 200")
+        if [ "$(jq -r .pirepID /tmp/concurrent-1)" != "$(jq -r .pirepID /tmp/concurrent-2)" ]; then
+            fail "the two answers carry different PIREPs: $(cat /tmp/concurrent-1) $(cat /tmp/concurrent-2)"
+        fi
+        ;;
+    "200 409" | "409 200")
+        if ! grep -q flight_busy /tmp/concurrent-1 /tmp/concurrent-2; then
+            fail "the 409 is not flight_busy: $(cat /tmp/concurrent-1) $(cat /tmp/concurrent-2)"
+        fi
+        ;;
+    *)
+        fail "unexpected statuses $statuses: $(cat /tmp/concurrent-1) $(cat /tmp/concurrent-2)"
+        ;;
+esac
+
+check "a filed bid's id handed out again is filed as a new flight"
+sql "UPDATE phpvms_pireps SET submitdate = submitdate - INTERVAL 1 DAY"
+sql "INSERT INTO phpvms_bids (bidid, pilotid, routeid, dateadded) VALUES ($bid, 1, 1, NOW())"
+request POST flights/complete "$(complete_body "$bid")" "$session"
+expect_status 200
+if [ "$(printf '%s' "$BODY" | jq -r .pirepID)" = "$filed_pirep" ]; then
+    fail "answered the earlier PIREP $filed_pirep"
+fi
+if [ "$(pirep_count 1 100)" != 3 ]; then
+    fail "pilot 1 has $(pirep_count 1 100) VMS100 PIREPs, expected 3"
+fi
