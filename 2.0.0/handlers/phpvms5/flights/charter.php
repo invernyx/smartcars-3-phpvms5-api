@@ -26,8 +26,7 @@ switch($_POST['type']) {
     case 'C':
         break;
     default:
-        error(400, 'Invalid type for type (expected `C` or `P` [Raw Type: `string`])');
-        exit;
+        refuse(400, 'Invalid type for type (expected `C` or `P` [Raw Type: `string`])', 'invalid_request');
 }
 
 function coordinatesToNM($latitudeFrom, $longitudeFrom, $latitudeTo, $longitudeTo, $earthRadius = 3443.92)

@@ -127,6 +127,12 @@ if [ "$(sql "SELECT CONCAT(s.code, ':', s.flightnum, ':', s.price) FROM phpvms_b
     fail "the charter schedule is not VMS 456 at the sample's price of 10"
 fi
 
+check "charter refuses an unknown flight type with invalid_request"
+request POST flights/charter "$(charter_body VMS463 KJFK 1 | jq -c '.type = "X"')" "$pilot1"
+expect_status 400
+expect_json .code invalid_request
+expect_json .message 'Invalid type for type (expected `C` or `P` [Raw Type: `string`])'
+
 check "charter refuses an unknown airport or aircraft and leaves no schedule"
 schedules_before=$(sql 'SELECT COUNT(*) FROM phpvms_schedules')
 request POST flights/charter "$(charter_body VMS457 ZZZZ 1)" "$pilot1"

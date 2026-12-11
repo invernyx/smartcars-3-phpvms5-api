@@ -5,7 +5,7 @@ gzip_hex() {
 pilot1=$(login 1 password)
 pilot7=$(login 7 password)
 
-check "data/airports sends an ETag and answers 304 to the same tag, a W/ form and a list holding it"
+check "data/airports sends an ETag and answers 304 to the same tag, a W/ form, a list holding it and a compression suffix"
 request GET data/airports "" "$pilot1"
 expect_status 200
 airports_tag=$(response_header ETag)
@@ -19,6 +19,12 @@ request GET data/airports "" "$pilot1" "If-None-Match: W/$airports_tag"
 expect_status 304
 request GET data/airports "" "$pilot1" "If-None-Match: \"x\", $airports_tag"
 expect_status 304
+request GET data/airports "" "$pilot1" "If-None-Match: ${airports_tag%\"}-gzip\""
+expect_status 304
+request GET data/airports "" "$pilot1" "If-None-Match: W/${airports_tag%\"}-br\""
+expect_status 304
+request GET data/airports "" "$pilot1" "If-None-Match: ${airports_tag%\"}-other\""
+expect_status 200
 request GET data/airports "" "$pilot1" 'If-None-Match: "stale"'
 expect_status 200
 expect_header ETag "$airports_tag"
@@ -130,6 +136,16 @@ for status in bogus acceptedx; do
     expect_json .code invalid_request
 done
 
+check "pireps/search refuses an airport filter that is not printable ASCII with invalid_request"
+for name in departureAirport arrivalAirport; do
+    request GET "pireps/search?$name=KJFK%F0%9F%98%80" "" "$pilot1"
+    expect_status 400
+    expect_json .code invalid_request
+done
+request GET 'pireps/search?departureAirport=KJFK' "" "$pilot1"
+expect_status 200
+expect_json '[.[] | .id | tonumber] | join(",")' 1
+
 check "pireps/details answers flightLog lines from the stored flight data, a * staying in its line"
 flight_data='[{"eventId":1,"eventTimestamp":"2026-01-01 12:00:00","eventElapsedTime":0,"eventCondition":null,"message":"Boarding started"},{"eventId":2,"eventTimestamp":"2026-01-01 12:05:00","eventElapsedTime":300,"eventCondition":null,"message":"Comment: rated 5*"}]'
 sql "UPDATE phpvms_pireps SET log = 'old line one*old line two' WHERE pirepid = 1"
@@ -157,6 +173,14 @@ expect_json '.[0].alternateAirport' null
 clear_config
 request GET flights/bookings "" "$pilot1"
 expect_json '.[0].distance * 10 | round' 1630
+
+check "flights/bookings sends route [] for an empty route and flight times rounded to 2 decimals, like search"
+sql "INSERT INTO phpvms_bids (pilotid, routeid, dateadded) VALUES (1, 2, NOW()), (1, 4, NOW())"
+request GET flights/bookings "" "$pilot1"
+expect_status 200
+expect_json '.[] | select(.number == "200") | .route | tojson' '[]'
+expect_json '.[] | select(.number == "400") | .flightTime' 1.33
+expect_json '.[] | select(.number == "400") | .route | tojson' '["MERIT","ROBUC"]'
 
 check "a charter on a km airline stores its schedule distance in km"
 charter_distance() {

@@ -78,9 +78,10 @@ $pirepID = withBidLock($database, $bidID, function () use ($database, $pilot, $p
             error(500, 'Failed submitting PIREP');
         $pirepID = intval($earlier[0]['pirepid']);
     }
+    // A duplicate answers the earlier PIREP, which keeps the values and flight data it was filed with.
+    $isNewPirep = PIREPData::$pirepid !== null;
     recordFiledFlight($database, $pilotID, $bidID, $pirepID);
-    // A duplicate answers the earlier PIREP, which keeps the values it was filed with.
-    if (PIREPData::$pirepid !== null)
+    if ($isNewPirep)
         recordFiledFlightValues($database, $pilotID, $pirepID, $filedValues);
     runModuleStatement($database, 'DELETE FROM ' . dbPrefix . 'bids WHERE bidid=? AND pilotid=?', array($bidID, $pilotID));
     runModuleStatement($database, 'UPDATE ' . dbPrefix . 'schedules SET bidid=0 WHERE id=? AND bidid=?', array($bids[0]['routeid'], $bidID));
@@ -97,7 +98,8 @@ $pirepID = withBidLock($database, $bidID, function () use ($database, $pilot, $p
     if ($route['notes'] === 'smartCARS Charter Flight')
         runModuleStatement($database, 'DELETE FROM ' . dbPrefix . 'schedules WHERE id=?', array($bids[0]['routeid']));
 
-    runModuleStatement($database, 'INSERT INTO smartCARS3_FlightData (pilotID, pirepID, locations, log) VALUES (?, ?, ?, ?)', array($pilotID, $pirepID, gzencode(json_encode($locationData)), gzencode(json_encode($flightData))));
+    if ($isNewPirep)
+        runModuleStatement($database, 'INSERT INTO smartCARS3_FlightData (pilotID, pirepID, locations, log) VALUES (?, ?, ?, ?)', array($pilotID, $pirepID, gzencode(json_encode($locationData)), gzencode(json_encode($flightData))));
     runModuleStatement($database, 'DELETE FROM smartCARS3_OngoingFlights WHERE pilotID=? AND bidID=?', array($pilotID, $bidID));
     return $pirepID;
 });

@@ -13,6 +13,8 @@ function sendJsonWithEtag($value)
             $tag = trim($tag);
             if (strpos($tag, 'W/') === 0)
                 $tag = substr($tag, 2);
+            // Apache's mod_deflate (DeflateAlterETag AddSuffix) and mod_brotli send the tag with a suffix inside the quotes.
+            $tag = preg_replace('/-(gzip|br|deflate)"$/', '"', $tag);
             if ($tag === $etag) {
                 http_response_code(304);
                 return;

@@ -31,14 +31,24 @@ $endDate          = $_GET['endDate']          ?? null;
 $status           = $_GET['status']           ?? null;
 $aircraftFilter   = $_GET['aircraft']         ?? null;
 
+// The utf8 connection cannot compare other text with phpVMS's latin1 airport columns.
+define('PIREP_AIRPORT_FILTER_PATTERN', '/^[\x20-\x7E]+$/');
+
+function assertAirportFilter($name, $value)
+{
+    assertData(array($name => $value), array($name => 'airport'));
+    if (!is_string($value) || preg_match(PIREP_AIRPORT_FILTER_PATTERN, $value) !== 1)
+        refuse(400, 'Invalid type for ' . $name . ' (expected `airport` [Raw Type: `string`])', 'invalid_request');
+}
+
 if ($departureAirport !== null && $departureAirport !== '') {
-    assertData(['departureAirport' => $departureAirport], ['departureAirport' => 'airport']);
+    assertAirportFilter('departureAirport', $departureAirport);
     $query .= ' AND p.depicao = :departureAirport';
     $parameters[':departureAirport'] = $departureAirport;
 }
 
 if ($arrivalAirport !== null && $arrivalAirport !== '') {
-    assertData(['arrivalAirport' => $arrivalAirport], ['arrivalAirport' => 'airport']);
+    assertAirportFilter('arrivalAirport', $arrivalAirport);
     $query .= ' AND p.arricao = :arrivalAirport';
     $parameters[':arrivalAirport'] = $arrivalAirport;
 }

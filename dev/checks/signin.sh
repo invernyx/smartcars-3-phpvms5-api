@@ -136,6 +136,24 @@ if [ "$(failure_count 7)" != 1 ]; then
     fail "expected 1 failure in the new window, got $(failure_count 7)"
 fi
 
+check "pilot/login and pilot/resume refuse a missing or malformed value with invalid_request"
+request POST 'pilot/login' '{"password":"password"}'
+expect_status 400
+expect_json .code invalid_request
+expect_json .message 'Username is a required parameter (type `string`)'
+request POST 'pilot/login?username=1' '{}'
+expect_status 400
+expect_json .code invalid_request
+expect_json .message 'Password is a required field (type `string`)'
+request POST pilot/resume '{}'
+expect_status 400
+expect_json .code invalid_request
+expect_json .message 'Session is a required field (type `string`)'
+request POST pilot/resume '{"session":"not-a-jwt"}'
+expect_status 400
+expect_json .code invalid_request
+expect_json .message 'The session provided was not in valid JWT format'
+
 check "pilot/resume answers a new session and the old one works until it expires"
 session=$(login 1 password)
 session_request resume "$session"

@@ -1,6 +1,13 @@
 <?php
 require_once __DIR__ . '/../../assets/search.php';
 
+define('ARRIVAL_SEARCH_LIST_LIMIT', 1000);
+
+foreach (array('departureAirports', 'arrivalAirports', 'aircraft') as $listName) {
+    if (isset($_POST[$listName]) && is_array($_POST[$listName]) && count($_POST[$listName]) > ARRIVAL_SEARCH_LIST_LIMIT)
+        refuse(400, $listName . ' may hold at most ' . ARRIVAL_SEARCH_LIST_LIMIT . ' entries', 'invalid_request');
+}
+
 $departures = isset($_POST['departureAirports']) ? $_POST['departureAirports'] : null;
 if (!is_array($departures) || $departures === array())
     refuse(400, 'departureAirports must be a non-empty array', 'invalid_request');

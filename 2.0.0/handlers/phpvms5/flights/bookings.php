@@ -38,14 +38,7 @@ foreach($schedules as $idx=>$schedule)
     }
     $schedules[$idx]['daysOfWeek'] = $daysOfWeek;
     // Correct route to be array
-    if($schedules[$idx]['route'] === '')
-    {
-        unset($schedules[$idx]['route']);
-    }
-    else
-    {
-        $schedules[$idx]['route'] = explode(' ', $schedules[$idx]['route']);
-    }
+    $schedules[$idx]['route'] = $schedules[$idx]['route'] === '' ? array() : explode(' ', $schedules[$idx]['route']);
     // Departure time
     $departureTime = explode(':', $schedules[$idx]['departureTime']);
     $schedules[$idx]['departureTime'] = $departureTime[0] . ':' . $departureTime[1];
@@ -58,7 +51,7 @@ foreach($schedules as $idx=>$schedule)
     $duration = $schedules[$idx]['flightTime'];
     $hours = floor($duration);
     $minutes = ($duration - $hours) * (5 / 3);
-    $schedules[$idx]['flightTime'] = floatval($hours + $minutes);
+    $schedules[$idx]['flightTime'] = round($hours + $minutes, 2);
     $schedules[$idx]['distance'] = round(distanceToNm($schedules[$idx]['distance']), 1);
     $schedules[$idx]['alternateAirport'] = null;
     // Aircraft

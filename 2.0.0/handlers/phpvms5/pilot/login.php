@@ -10,11 +10,11 @@ if($_SERVER['REQUEST_METHOD'] !== 'POST')
 }
 if(!isset($_GET['username']))
 {
-    error(400, 'Username is a required parameter (type `string`)');
+    refuse(400, 'Username is a required parameter (type `string`)', 'invalid_request');
 }
 if(!isset($_POST['password']))
 {
-    error(400, 'Password is a required field (type `string`)');
+    refuse(400, 'Password is a required field (type `string`)', 'invalid_request');
 }
 assertData($_GET, array('username' => 'string'));
 assertData($_POST, array('password' => 'string'));

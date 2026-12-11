@@ -9,13 +9,13 @@ if($_SERVER['REQUEST_METHOD'] !== 'POST')
 }
 if(!isset($_POST['session']))
 {
-    error(400, 'Session is a required field (type `string`)');
+    refuse(400, 'Session is a required field (type `string`)', 'invalid_request');
 }
 assertData($_POST, array('session' => 'string'));
 
 if(count(explode('.', $_POST['session'])) !== 3)
 {
-    error(400, 'The session provided was not in valid JWT format');
+    refuse(400, 'The session provided was not in valid JWT format', 'invalid_request');
 }
 $result = findSessionPilot($database, $_POST['session']);
 if($result === null)

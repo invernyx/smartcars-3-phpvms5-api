@@ -141,6 +141,21 @@ request POST flights/search/arrivals '{"departureAirports":[]}' "$pilot1"
 expect_status 400
 expect_json .code invalid_request
 
+check "arrivals refuses a departure, arrival or aircraft list over 1000 entries with invalid_request"
+long_airports=$(jq -nc '[range(1001) | "K" + (. | tostring)]')
+long_aircraft=$(jq -nc '[range(1001)]')
+for body in \
+    "$(jq -nc --argjson list "$long_airports" '{departureAirports: $list}')" \
+    "$(jq -nc --argjson list "$long_airports" '{departureAirports: ["KJFK"], arrivalAirports: $list}')" \
+    "$(jq -nc --argjson list "$long_aircraft" '{departureAirports: ["KJFK"], aircraft: $list}')"; do
+    request POST flights/search/arrivals "$body" "$pilot1"
+    expect_status 400
+    expect_json .code invalid_request
+done
+request POST flights/search/arrivals "$(jq -nc '{departureAirports: (["KJFK"] + [range(999) | "K" + (. | tostring)])}')" "$pilot1"
+expect_status 200
+expect_header X-SmartCARS-Total-Flights 3
+
 check "arrivals from unknown departures answers [] with totals 0"
 request POST flights/search/arrivals '{"departureAirports":["ZZZZ"]}' "$pilot1"
 expect_status 200

@@ -89,6 +89,8 @@ expect_json .pirepID "$full_pirep"
 expect_json 'has("status")' false
 
 check "a filing phpVMS takes as a duplicate writes nothing of its own onto the earlier PIREP"
+# Without its flight data row the earlier PIREP stands for one filed on the website, where no key would stop a new row.
+sql "DELETE FROM smartCARS3_FlightData WHERE pirepID = $full_pirep"
 before=$(sql "SELECT * FROM smartCARS3_PirepData WHERE pirepID = $full_pirep")
 before_pirep=$(sql "SELECT \`load\`, distance, aircraft, source FROM phpvms_pireps WHERE pirepid = $full_pirep")
 duplicate_bid=$(pf_book 1 1)
@@ -100,6 +102,9 @@ if [ "$(sql "SELECT * FROM smartCARS3_PirepData WHERE pirepID = $full_pirep")" !
 fi
 if [ "$(sql "SELECT \`load\`, distance, aircraft, source FROM phpvms_pireps WHERE pirepid = $full_pirep")" != "$before_pirep" ]; then
     fail "the earlier PIREP changed: $(sql "SELECT \`load\`, distance, aircraft, source FROM phpvms_pireps WHERE pirepid = $full_pirep")"
+fi
+if [ "$(sql "SELECT COUNT(*) FROM smartCARS3_FlightData WHERE pirepID = $full_pirep")" != 0 ]; then
+    fail "the duplicate filing wrote its flight data onto the earlier PIREP"
 fi
 
 check "block times with off after on are both stored as NULL"
