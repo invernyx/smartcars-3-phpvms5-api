@@ -164,11 +164,13 @@ if [ "$(pirep_count 1 100)" != 3 ]; then
     fail "pilot 1 has $(pirep_count 1 100) VMS100 PIREPs, expected 3"
 fi
 
-check "filing one of two bids on legs with the same flight number removes that bid, and a retry answers its PIREP"
+check "filing one of two bids on legs with the same flight number removes only that bid, and a retry answers its PIREP"
 sql "UPDATE phpvms_pireps SET submitdate = submitdate - INTERVAL 1 DAY"
 sql "INSERT INTO phpvms_schedules (id, code, flightnum, depicao, arricao, route, route_details, aircraft, flightlevel, distance, deptime, arrtime, flighttime, daysofweek, price, flighttype, notes, enabled) VALUES (50, 'VMS', '100', 'KBOS', 'KJFK', '', '', '1', '24000', 163, '10:00', '11:15', 1.15, '0123456', 150, 'P', '', 1)"
 first_leg=$(book 1 1)
 second_leg=$(book 1 50)
+sql "UPDATE phpvms_schedules SET bidid = $first_leg WHERE id = 1"
+first_leg_row=$(sql "SELECT bidid, pilotid, routeid, dateadded FROM phpvms_bids WHERE bidid = $first_leg")
 request POST flights/complete "$(complete_body "$second_leg")" "$session"
 expect_status 200
 leg_pirep=$(printf '%s' "$BODY" | jq -r .pirepID)
@@ -180,4 +182,10 @@ expect_status 200
 expect_json .pirepID "$leg_pirep"
 if [ "$(pirep_count 1 100)" != 4 ]; then
     fail "pilot 1 has $(pirep_count 1 100) VMS100 PIREPs, expected 4"
+fi
+if [ "$(sql "SELECT bidid, pilotid, routeid, dateadded FROM phpvms_bids WHERE bidid = $first_leg")" != "$first_leg_row" ]; then
+    fail "the other leg's bid $first_leg is not booked as before"
+fi
+if [ "$(sql "SELECT bidid FROM phpvms_schedules WHERE id = 1")" != "$first_leg" ]; then
+    fail "schedule 1 no longer points at the other leg's bid $first_leg"
 fi

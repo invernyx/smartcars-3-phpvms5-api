@@ -56,6 +56,8 @@ $pirepID = withBidLock($database, $bidID, function () use ($database, $pilotID, 
         'comment' => isset($_POST['comments']) && is_string($_POST['comments']) ? $_POST['comments'] : ''
     );
 
+    // FilePIREP removes some bid of the pilot with the same code and flight number, not necessarily this one.
+    $otherBids = otherBidsOnFlight($database, $pilotID, $bidID, $route['code'], $route['flightnum']);
     PIREPData::$pirepid = null;
     if (ACARSData::FilePIREP($pilotID, $data) === false)
         error(500, 'Failed submitting PIREP');
@@ -71,9 +73,9 @@ $pirepID = withBidLock($database, $bidID, function () use ($database, $pilotID, 
         $pirepID = intval($earlier[0]['pirepid']);
     }
     recordFiledFlight($database, $pilotID, $bidID, $pirepID);
-    // FilePIREP removes some bid of the pilot with the same code and flight number, not necessarily this one.
     runModuleStatement($database, 'DELETE FROM ' . dbPrefix . 'bids WHERE bidid=? AND pilotid=?', array($bidID, $pilotID));
     runModuleStatement($database, 'UPDATE ' . dbPrefix . 'schedules SET bidid=0 WHERE id=? AND bidid=?', array($bids[0]['routeid'], $bidID));
+    restoreRemovedBids($database, $otherBids);
 
     $locationData = $database->fetch('SELECT heading, latitude, longitude FROM smartCARS3_OngoingFlights WHERE pilotID=? AND bidID=? ORDER BY timestamp DESC', array($pilotID, $bidID));
     if ($locationData === null) {

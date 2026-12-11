@@ -35,3 +35,26 @@ function recordFiledFlight(Database $database, $pilotId, $bidId, $pirepId)
     // MySQL 5.7 hands a deleted bid's id out again after a restart, so an older record for it is replaced.
     return runModuleStatement($database, 'INSERT INTO smartCARS3_FiledFlights (pilotID, bidID, pirepID, filedAt) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE pirepID = VALUES(pirepID), filedAt = VALUES(filedAt)', array($pilotId, $bidId, $pirepId, $now));
 }
+
+function otherBidsOnFlight(Database $database, $pilotId, $bidId, $code, $flightNumber)
+{
+    $bids = $database->fetch('SELECT b.bidid, b.pilotid, b.routeid, b.dateadded FROM ' . dbPrefix . 'bids b INNER JOIN ' . dbPrefix . 'schedules s ON s.id = b.routeid WHERE b.pilotid = ? AND s.code = ? AND s.flightnum = ? AND b.bidid <> ?', array($pilotId, $code, $flightNumber, $bidId));
+    if ($bids === null)
+        error(500, 'The flight could not be checked');
+    return $bids;
+}
+
+function restoreRemovedBids(Database $database, array $bids)
+{
+    foreach ($bids as $bid) {
+        $remaining = $database->fetch('SELECT bidid FROM ' . dbPrefix . 'bids WHERE bidid = ?', array($bid['bidid']));
+        if ($remaining === null) {
+            error_log('smartCARS: bid ' . $bid['bidid'] . ' could not be checked after filing');
+            continue;
+        }
+        if ($remaining !== array())
+            continue;
+        runModuleStatement($database, 'INSERT INTO ' . dbPrefix . 'bids (bidid, pilotid, routeid, dateadded) VALUES (?, ?, ?, ?)', array($bid['bidid'], $bid['pilotid'], $bid['routeid'], $bid['dateadded']));
+        runModuleStatement($database, 'UPDATE ' . dbPrefix . 'schedules SET bidid = ? WHERE id = ? AND bidid = 0', array($bid['bidid'], $bid['routeid']));
+    }
+}
