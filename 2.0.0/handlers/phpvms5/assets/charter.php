@@ -19,7 +19,8 @@ function coordinatesToNM($latitudeFrom, $longitudeFrom, $latitudeTo, $longitudeT
 }
 
 // Answers array('code' => ..., 'flightnum' => ...), or null when the VA has no enabled airline.
-function charterFlightNumber(Database $database, $number)
+// A charter drops a 3-letter prefix that is no airline; a free flight keeps its whole number then.
+function charterFlightNumber(Database $database, $number, $isWholeNumberKept = false)
 {
     $flightNumber = $number;
     $airline = array();
@@ -29,7 +30,11 @@ function charterFlightNumber(Database $database, $number)
         $airline = fetchBidRows($database, 'SELECT code FROM ' . dbPrefix . 'airlines WHERE code = ? AND enabled = 1', array(substr($number, 0, 3)));
     }
     if($airline === array())
+    {
+        if($isWholeNumberKept)
+            $flightNumber = $number;
         $airline = fetchBidRows($database, 'SELECT code FROM ' . dbPrefix . 'airlines WHERE enabled = 1 ORDER BY id ASC LIMIT 1', array());
+    }
     if($airline === array())
         return null;
     return array('code' => $airline[0]['code'], 'flightnum' => $flightNumber);

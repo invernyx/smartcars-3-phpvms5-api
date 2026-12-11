@@ -215,7 +215,7 @@ function completeFreeFlight(Database $database, array $pilot, $pilotID, array $f
             if ($plannedArrival === null)
                 refuse(422, 'Unknown arrival airport', 'unknown_arrival_airport');
         }
-        $numbering = charterFlightNumber($database, freeFlightFiledNumber($row, $input));
+        $numbering = charterFlightNumber($database, freeFlightFiledNumber($row, $input), true);
         if ($numbering === null)
             refuse(422, 'No airline is available for free flights', 'invalid_request');
         $code = strtoupper($numbering['code']);

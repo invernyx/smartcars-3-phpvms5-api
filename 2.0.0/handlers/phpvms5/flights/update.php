@@ -63,7 +63,7 @@ if ($row !== null && $row['state'] !== 'open') {
 $bidID = $flight['bidID'];
 
 if ($isFreeFlight) {
-    $numbering = charterFlightNumber($database, $row['flightnum']);
+    $numbering = charterFlightNumber($database, $row['flightnum'], true);
     $flightDetails = array(
         'code' => $numbering === null ? '' : strtoupper($numbering['code']),
         'flightnum' => $numbering === null ? $row['flightnum'] : strtoupper($numbering['flightnum']),

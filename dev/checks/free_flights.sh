@@ -271,15 +271,20 @@ request POST flights/update "$(free_update_body "$uuid")" "$session"
 expect_status 200
 [ "$(sql "SELECT COUNT(*) FROM smartCARS3_OngoingFlights WHERE uuid = '$uuid'")" = 0 ] || fail "a position was stored"
 
-check "a free flight number whose prefix is no enabled airline is split like a charter's, under the first enabled airline, at the start's arrival"
+check "a free flight number whose prefix is no enabled airline is filed whole under the first enabled airline, at the start's arrival"
 set_module_config "'freeFlights' => true"
 session=$(login 1 password)
-uuid=$(free_flight_id '{"flightNumber":"ZZZ77","departure":"KJFK","arrival":"KBOS","aircraftID":1}' "$session")
-request POST flights/complete "$(free_complete_body "$uuid")" "$session"
-expect_status 200
-pirep_id=$(printf '%s' "$BODY" | jq -r '.pirepID')
-pirep=$(sql "SELECT code, flightnum, depicao, arricao, aircraft, flighttype, price FROM phpvms_pireps WHERE pirepid = '$pirep_id'")
-[ "$pirep" = "$(printf 'VMS\t77\tKJFK\tKBOS\t1\tH\t10')" ] || fail "unexpected PIREP: $pirep"
+for number in ZZZ77 FREE DAL1421; do
+    uuid=$(free_flight_id "{\"flightNumber\":\"$number\",\"departure\":\"KJFK\",\"arrival\":\"KBOS\",\"aircraftID\":1}" "$session")
+    request POST flights/update "$(free_update_body "$uuid")" "$session"
+    acars=$(sql "SELECT flightnum FROM phpvms_acarsdata WHERE pilotid = 1")
+    [ "$acars" = "VMS$number" ] || fail "$number: unexpected ACARS number: $acars"
+    request POST flights/complete "$(free_complete_body "$uuid")" "$session"
+    expect_status 200
+    pirep_id=$(printf '%s' "$BODY" | jq -r '.pirepID')
+    pirep=$(sql "SELECT code, flightnum, depicao, arricao, aircraft, flighttype, price FROM phpvms_pireps WHERE pirepid = '$pirep_id'")
+    [ "$pirep" = "$(printf 'VMS\t%s\tKJFK\tKBOS\t1\tH\t10' "$number")" ] || fail "$number: unexpected PIREP: $pirep"
+done
 [ "$(temporary_schedules)" = 0 ] || fail "a temporary schedule is left"
 
 check "flights/complete of a free flight with no arrival files it at XXXX with the placeholder aircraft"
