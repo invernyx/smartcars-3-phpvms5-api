@@ -8,7 +8,7 @@ COMPOSE=(docker compose -f "$DEV_DIR/docker-compose.yml")
     cd /var/www/html/smartcars || exit 1
     failed=0
     count=0
-    for file in api.php $(find 1.* -name "*.php" | sort); do
+    for file in api.php $(find [0-9]*.[0-9]*.[0-9]* -name "*.php" | sort); do
         count=$((count + 1))
         if ! output=$(php -l "$file" 2>&1); then
             failed=1
