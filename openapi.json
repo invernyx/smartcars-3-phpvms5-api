@@ -9,17 +9,27 @@
             "get": {
                 "summary": "API Version",
                 "security": [],
-                "description": "Get the current API version",
+                "description": "Get the current API version and the optional capabilities this backend supports. Answered without opening the database",
                 "responses": {
                     "200": {
                         "description": "200 - Return the API version",
+                        "headers": {
+                            "X-SmartCARS-Capability": {
+                                "description": "Comma-separated list of the capabilities of this route; contains flight-phases",
+                                "schema": {
+                                    "type": "string",
+                                    "example": "flight-phases"
+                                }
+                            }
+                        },
                         "content": {
                             "application/json": {
                                 "schema": {
                                     "type": "object",
                                     "required": [
                                         "apiVersion",
-                                        "handler"
+                                        "handler",
+                                        "capabilities"
                                     ],
                                     "properties": {
                                         "apiVersion": {
@@ -28,6 +38,13 @@
                                         },
                                         "handler": {
                                             "type": "string"
+                                        },
+                                        "capabilities": {
+                                            "type": "array",
+                                            "description": "The optional features this backend supports, sorted: arrival-search, destination-routes, flight-destinations and flight-phases (flights/update accepts the generic phase names PRE_FLIGHT, TAXI_OUT, TAXI_IN and COMPLETE). The same names as the X-SmartCARS-Capability response header",
+                                            "items": {
+                                                "type": "string"
+                                            }
                                         }
                                     }
                                 }
@@ -40,7 +57,7 @@
         "/flights/search": {
             "get": {
                 "summary": "Search Flights",
-                "description": "Search for available flights with optional parameters to filter a search",
+                "description": "Search for available flights with optional parameters to filter a search. Results are ordered by route distance (the great-circle distance between the two airports, shortest first; a flight whose airport is unknown or at 0/0 comes last), then departure airport, then arrival airport, then flight id, so a route's flights are always adjacent. Only enabled schedules whose departure and arrival differ are searched. A page holds at most limit flights (250 at most). When more results follow, the X-SmartCARS-Next-Cursor header carries a cursor: repeat the same request with it as cursor to get the next page. The totals headers count every matching flight, across all pages, and are sent on every answer. A client that ignores the headers gets the first page.",
                 "parameters": [
                     {
                         "in": "query",
@@ -49,7 +66,7 @@
                             "type": "string",
                             "pattern": "^[A-Z]{4}$"
                         },
-                        "description": "The ICAO code for the departure airport"
+                        "description": "The ICAO code for the departure airport; an airport the site does not know drops this filter"
                     },
                     {
                         "in": "query",
@@ -58,7 +75,7 @@
                             "type": "string",
                             "pattern": "^[A-Z]{4}$"
                         },
-                        "description": "The ICAO code for the arrival airport"
+                        "description": "The ICAO code for the arrival airport; an airport the site does not know drops this filter"
                     },
                     {
                         "in": "query",
@@ -67,7 +84,8 @@
                             "type": "number",
                             "format": "float",
                             "minimum": 0
-                        }
+                        },
+                        "description": "In hours. phpVMS 5 stores flight times as hours.minutes (2.30 is 2 h 30); they are compared in minutes"
                     },
                     {
                         "in": "query",
@@ -76,7 +94,8 @@
                             "type": "number",
                             "format": "float",
                             "minimum": 0
-                        }
+                        },
+                        "description": "In hours. phpVMS 5 stores flight times as hours.minutes (2.30 is 2 h 30); they are compared in minutes"
                     },
                     {
                         "in": "query",
@@ -85,7 +104,8 @@
                             "type": "number",
                             "format": "float",
                             "minimum": 0
-                        }
+                        },
+                        "description": "In nautical miles, whatever the airline's UNITS"
                     },
                     {
                         "in": "query",
@@ -94,7 +114,8 @@
                             "type": "number",
                             "format": "float",
                             "minimum": 0
-                        }
+                        },
+                        "description": "In nautical miles, whatever the airline's UNITS"
                     },
                     {
                         "in": "query",
@@ -103,7 +124,7 @@
                             "type": "integer",
                             "minimum": 0
                         },
-                        "description": "The ID of the aircraft to search for"
+                        "description": "The ID of an aircraft; only schedules flown by an aircraft with the same name are returned, none for an unknown ID. A non-numeric value is ignored"
                     },
                     {
                         "in": "query",
@@ -111,12 +132,51 @@
                         "schema": {
                             "type": "string"
                         },
-                        "description": "A callsign pattern to search for (does not have to be exact)"
+                        "description": "A part of the callsign (the airline code followed by the flight number), compared without case"
+                    },
+                    {
+                        "in": "query",
+                        "name": "limit",
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 250,
+                            "default": 250
+                        },
+                        "description": "The maximum number of flights on the page. A value under 1 or over 250, or one that is not a number, reads as 250"
+                    },
+                    {
+                        "in": "query",
+                        "name": "cursor",
+                        "schema": {
+                            "type": "string"
+                        },
+                        "description": "The X-SmartCARS-Next-Cursor value of the previous page, to get the page after it. Opaque; it does not expire. Flights added or hidden between pages are neither skipped nor repeated among the remaining results. A change to an airport's coordinates between two page requests can move that route's flights. The other parameters are repeated unchanged."
                     }
                 ],
                 "responses": {
                     "200": {
-                        "description": "200 - Return a list of all available flights",
+                        "description": "200 - Return a page of the available flights",
+                        "headers": {
+                            "X-SmartCARS-Next-Cursor": {
+                                "description": "Present when more results follow; send it back as cursor to get the next page. Absent on the last page.",
+                                "schema": {
+                                    "type": "string"
+                                }
+                            },
+                            "X-SmartCARS-Total-Flights": {
+                                "description": "The number of flights matching the search, across all pages; 0 on an empty answer.",
+                                "schema": {
+                                    "type": "integer"
+                                }
+                            },
+                            "X-SmartCARS-Total-Routes": {
+                                "description": "The number of distinct departure and arrival airport pairs among the matching flights; 0 on an empty answer.",
+                                "schema": {
+                                    "type": "integer"
+                                }
+                            }
+                        },
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -129,12 +189,11 @@
                         }
                     },
                     "400": {
-                        "description": "400 - Invalid type",
+                        "description": "400 - A distance or flight time filter that is not a number, or a malformed cursor (message Invalid cursor) (`invalid_request`)",
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "type": "object",
-                                    "$ref": "#/components/schemas/Error"
+                                    "$ref": "#/components/schemas/Refusal"
                                 }
                             }
                         }
@@ -168,6 +227,426 @@
                                 "schema": {
                                     "type": "object",
                                     "$ref": "#/components/schemas/Refusal"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/flights/search/arrivals": {
+            "post": {
+                "summary": "Search Flights by Arrival",
+                "description": "Search for flights across three dimensions: any of several departure airports, optionally any of several arrival airports, and optionally any of several aircraft. Results are ordered by route distance (the great-circle distance between the two airports, shortest first; a flight whose airport is unknown or at 0/0 comes last), then departure airport, then arrival airport, then flight id, so a route's flights are always adjacent. Only enabled schedules whose departure and arrival differ are searched. A page holds at most limit flights (250 at most). Without perArrivalLimit the search is paged: when more results follow, the X-SmartCARS-Next-Cursor header carries a cursor, sent back as cursor with the rest of the body unchanged to get the next page, and the totals headers count every matching flight across all pages. When perArrivalLimit is given, at most that many flights are kept per arrival airport, in the same order, before the overall limit is applied; that answer is not paged, carries none of the three headers and ignores cursor. An answer with no flight (no known departure airport, no known arrival airport among those given, no numeric aircraft ID among those given) is an empty array, with both totals 0 when paged. Capability: arrival-search.",
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "departureAirports"
+                                ],
+                                "properties": {
+                                    "departureAirports": {
+                                        "type": "array",
+                                        "minItems": 1,
+                                        "items": {
+                                            "type": "string",
+                                            "pattern": "^[A-Z]{4}$"
+                                        },
+                                        "description": "The ICAO codes of the possible departure airports; unknown codes are ignored"
+                                    },
+                                    "arrivalAirports": {
+                                        "type": "array",
+                                        "items": {
+                                            "type": "string",
+                                            "pattern": "^[A-Z]{4}$"
+                                        },
+                                        "description": "The ICAO codes of the possible arrival airports; unknown codes are ignored. When omitted or empty, every arrival is searched"
+                                    },
+                                    "aircraft": {
+                                        "type": "array",
+                                        "items": {
+                                            "type": "integer"
+                                        },
+                                        "description": "The IDs of aircraft; only schedules flown by an aircraft with the same name as one of them are returned. Non-numeric values are ignored. When omitted or empty, no aircraft filter applies"
+                                    },
+                                    "minimumFlightTime": {
+                                        "type": "number",
+                                        "format": "float",
+                                        "minimum": 0,
+                                        "description": "In hours. phpVMS 5 stores flight times as hours.minutes (2.30 is 2 h 30); they are compared in minutes"
+                                    },
+                                    "maximumFlightTime": {
+                                        "type": "number",
+                                        "format": "float",
+                                        "minimum": 0,
+                                        "description": "In hours. phpVMS 5 stores flight times as hours.minutes (2.30 is 2 h 30); they are compared in minutes"
+                                    },
+                                    "minimumDistance": {
+                                        "type": "number",
+                                        "format": "float",
+                                        "minimum": 0,
+                                        "description": "In nautical miles, whatever the airline's UNITS"
+                                    },
+                                    "maximumDistance": {
+                                        "type": "number",
+                                        "format": "float",
+                                        "minimum": 0,
+                                        "description": "In nautical miles, whatever the airline's UNITS"
+                                    },
+                                    "limit": {
+                                        "type": "integer",
+                                        "minimum": 1,
+                                        "maximum": 250,
+                                        "default": 250,
+                                        "description": "The maximum number of flights on the page. A value under 1 or over 250, or one that is not a number, reads as 250"
+                                    },
+                                    "perArrivalLimit": {
+                                        "type": "integer",
+                                        "minimum": 1,
+                                        "description": "The maximum number of flights to keep per arrival airport, taken in route distance order before limit is applied. Turns paging off"
+                                    },
+                                    "cursor": {
+                                        "type": "string",
+                                        "description": "The X-SmartCARS-Next-Cursor value of the previous page, to get the page after it. Opaque; it does not expire. Flights added or hidden between pages are neither skipped nor repeated among the remaining results. A change to an airport's coordinates between two page requests can move that route's flights. Ignored when perArrivalLimit is given"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "200 - Return a page of the available flights",
+                        "headers": {
+                            "X-SmartCARS-Next-Cursor": {
+                                "description": "Present when more results follow; send it back as cursor to get the next page. Absent on the last page and when perArrivalLimit is given.",
+                                "schema": {
+                                    "type": "string"
+                                }
+                            },
+                            "X-SmartCARS-Total-Flights": {
+                                "description": "The number of flights matching the search, across all pages; 0 on an empty answer. Absent when perArrivalLimit is given.",
+                                "schema": {
+                                    "type": "integer"
+                                }
+                            },
+                            "X-SmartCARS-Total-Routes": {
+                                "description": "The number of distinct departure and arrival airport pairs among the matching flights; 0 on an empty answer. Absent when perArrivalLimit is given.",
+                                "schema": {
+                                    "type": "integer"
+                                }
+                            }
+                        },
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "array",
+                                    "items": {
+                                        "$ref": "#/components/schemas/SearchFlight"
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "400 - Missing or empty departureAirports (message departureAirports must be a non-empty array), a distance or flight time filter that is not a number, or a malformed cursor (message Invalid cursor) (`invalid_request`)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Refusal"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "401 - Invalid session: missing, unknown, expired, or ended by a password change",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "$ref": "#/components/schemas/UnauthorizedError"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "403 - The pilot account was rejected (`pilot_rejected`), or its status in PILOT_STATUS_TYPES does not allow signing in, inactive or banned in the default config (`pilot_suspended`)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "$ref": "#/components/schemas/Refusal"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "409 - The pilot account is waiting for approval (`pilot_pending`)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "$ref": "#/components/schemas/Refusal"
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "options": {
+                "security": [],
+                "summary": "Arrival Search Capability",
+                "description": "Lets clients detect whether this API supports arrival search. The response carries the X-SmartCARS-Capability header and no body; HEAD answers the same.",
+                "responses": {
+                    "200": {
+                        "description": "200 - Arrival search is supported",
+                        "headers": {
+                            "X-SmartCARS-Capability": {
+                                "description": "Comma-separated list of the capabilities of this route; contains arrival-search",
+                                "schema": {
+                                    "type": "string",
+                                    "example": "arrival-search"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/flights/destinations": {
+            "get": {
+                "summary": "Flight Destinations",
+                "description": "Lists the arrival airports the site's enabled schedules serve from one departure airport, with the number of flights to each. Ordered by flights, most first, then by ICAO. Answers an empty array for an airport the site does not know. Capability: flight-destinations. With routes=1 (or routes=true) the answer is the routes form instead: it takes the same search parameters as flights/search (departureAirport, arrivalAirport, minimumDistance, maximumDistance, minimumFlightTime, maximumFlightTime, callsign, aircraft), ignores departure, limit and cursor, and lists every distinct departure and arrival airport pair among the matching schedules, with the number of flights, the shortest distance in nautical miles and the shortest and longest flight time in hours. It follows flights/search exactly: an unknown departureAirport or arrivalAirport drops that filter. Routes are directed (A to B and B to A are two items), ordered like flights/search (route distance, then departure, then arrival), at most 2000 per answer; X-SmartCARS-Total-Routes carries the uncapped count. Capability: destination-routes.",
+                "parameters": [
+                    {
+                        "in": "query",
+                        "name": "departure",
+                        "schema": {
+                            "type": "string"
+                        },
+                        "description": "The ICAO code of the departure airport, trimmed and upper-cased. Required without routes; ignored with it"
+                    },
+                    {
+                        "in": "query",
+                        "name": "routes",
+                        "schema": {
+                            "type": "string"
+                        },
+                        "description": "Set to 1 or true for the routes form: every departure and arrival airport pair of the search instead of the arrivals of one departure. Any other value, or none, is the departure form"
+                    },
+                    {
+                        "in": "query",
+                        "name": "departureAirport",
+                        "schema": {
+                            "type": "string",
+                            "pattern": "^[A-Z]{4}$"
+                        },
+                        "description": "Routes form only. The ICAO code for the departure airport; an airport the site does not know drops this filter"
+                    },
+                    {
+                        "in": "query",
+                        "name": "arrivalAirport",
+                        "schema": {
+                            "type": "string",
+                            "pattern": "^[A-Z]{4}$"
+                        },
+                        "description": "Routes form only. The ICAO code for the arrival airport; an airport the site does not know drops this filter"
+                    },
+                    {
+                        "in": "query",
+                        "name": "minimumFlightTime",
+                        "schema": {
+                            "type": "number",
+                            "format": "float",
+                            "minimum": 0
+                        },
+                        "description": "Routes form only. In hours. phpVMS 5 stores flight times as hours.minutes (2.30 is 2 h 30); they are compared in minutes"
+                    },
+                    {
+                        "in": "query",
+                        "name": "maximumFlightTime",
+                        "schema": {
+                            "type": "number",
+                            "format": "float",
+                            "minimum": 0
+                        },
+                        "description": "Routes form only. In hours. phpVMS 5 stores flight times as hours.minutes (2.30 is 2 h 30); they are compared in minutes"
+                    },
+                    {
+                        "in": "query",
+                        "name": "minimumDistance",
+                        "schema": {
+                            "type": "number",
+                            "format": "float",
+                            "minimum": 0
+                        },
+                        "description": "Routes form only. In nautical miles, whatever the airline's UNITS"
+                    },
+                    {
+                        "in": "query",
+                        "name": "maximumDistance",
+                        "schema": {
+                            "type": "number",
+                            "format": "float",
+                            "minimum": 0
+                        },
+                        "description": "Routes form only. In nautical miles, whatever the airline's UNITS"
+                    },
+                    {
+                        "in": "query",
+                        "name": "aircraft",
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 0
+                        },
+                        "description": "Routes form only. The ID of an aircraft; only schedules flown by an aircraft with the same name are returned, none for an unknown ID. A non-numeric value is ignored"
+                    },
+                    {
+                        "in": "query",
+                        "name": "callsign",
+                        "schema": {
+                            "type": "string"
+                        },
+                        "description": "Routes form only. A part of the callsign (the airline code followed by the flight number), compared without case"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "200 - Return the destinations, or with routes=1 the routes of the search",
+                        "headers": {
+                            "X-SmartCARS-Total-Routes": {
+                                "description": "Routes form only: every matching departure and arrival airport pair, uncapped",
+                                "schema": {
+                                    "type": "integer"
+                                }
+                            }
+                        },
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "array",
+                                    "items": {
+                                        "oneOf": [
+                                            {
+                                                "type": "object",
+                                                "required": [
+                                                    "icao",
+                                                    "flights"
+                                                ],
+                                                "properties": {
+                                                    "icao": {
+                                                        "type": "string",
+                                                        "description": "The ICAO code of the arrival airport"
+                                                    },
+                                                    "flights": {
+                                                        "type": "integer",
+                                                        "description": "The number of enabled schedules from the departure airport to it"
+                                                    }
+                                                }
+                                            },
+                                            {
+                                                "type": "object",
+                                                "required": [
+                                                    "departure",
+                                                    "arrival",
+                                                    "flights",
+                                                    "distance",
+                                                    "minimumFlightTime",
+                                                    "maximumFlightTime"
+                                                ],
+                                                "properties": {
+                                                    "departure": {
+                                                        "type": "string",
+                                                        "description": "The departure airport ICAO code as stored on the schedules"
+                                                    },
+                                                    "arrival": {
+                                                        "type": "string",
+                                                        "description": "The arrival airport ICAO code as stored on the schedules"
+                                                    },
+                                                    "flights": {
+                                                        "type": "integer",
+                                                        "description": "The number of matching schedules on the route"
+                                                    },
+                                                    "distance": {
+                                                        "type": "number",
+                                                        "description": "The shortest schedule distance among them, in nautical miles, rounded to one decimal"
+                                                    },
+                                                    "minimumFlightTime": {
+                                                        "type": "number",
+                                                        "description": "The shortest flight time among them, in hours, rounded to 2 decimals"
+                                                    },
+                                                    "maximumFlightTime": {
+                                                        "type": "number",
+                                                        "description": "The longest flight time among them, in hours, rounded to 2 decimals"
+                                                    }
+                                                }
+                                            }
+                                        ]
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "400 - Missing departure without routes (message departure is required), or a distance or flight time filter that is not a number (`invalid_request`)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Refusal"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "401 - Invalid session: missing, unknown, expired, or ended by a password change",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "$ref": "#/components/schemas/UnauthorizedError"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "403 - The pilot account was rejected (`pilot_rejected`), or its status in PILOT_STATUS_TYPES does not allow signing in, inactive or banned in the default config (`pilot_suspended`)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "$ref": "#/components/schemas/Refusal"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "409 - The pilot account is waiting for approval (`pilot_pending`)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "$ref": "#/components/schemas/Refusal"
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "options": {
+                "security": [],
+                "summary": "Flight Destinations Capability",
+                "description": "Lets clients detect whether this API supports flight destinations and their routes form. The response carries the X-SmartCARS-Capability header and no body; HEAD answers the same.",
+                "responses": {
+                    "200": {
+                        "description": "200 - Flight destinations are supported",
+                        "headers": {
+                            "X-SmartCARS-Capability": {
+                                "description": "Comma-separated list of the capabilities of this route; contains flight-destinations and destination-routes",
+                                "schema": {
+                                    "type": "string",
+                                    "example": "flight-destinations, destination-routes"
                                 }
                             }
                         }
@@ -507,7 +986,8 @@
                                     "distance": {
                                         "type": "number",
                                         "format": "float",
-                                        "minimum": 0
+                                        "minimum": 0,
+                                        "description": "In nautical miles; the schedule the charter creates stores it in the airline's UNITS"
                                     },
                                     "type": {
                                         "type": "string",
@@ -796,7 +1276,7 @@
         "/flights/update": {
             "post": {
                 "summary": "Update Flight",
-                "description": "Update a booked or created flight",
+                "description": "Update a booked or created flight. The ACARS client is named from the User-Agent (see flights/complete). Values phpVMS 5 has no column for (ias, verticalSpeed, altitudeAgl, transponder, autopilot, fuelFlow, fuel, simTime, flightTime, distanceFlown) are ignored",
                 "requestBody": {
                     "content": {
                         "application/json": {
@@ -812,7 +1292,6 @@
                                     "distanceRemaining",
                                     "timeRemaining",
                                     "route",
-                                    "phase",
                                     "network",
                                     "aircraft"
                                 ],
@@ -855,12 +1334,14 @@
                                     "groundSpeed": {
                                         "type": "integer",
                                         "format": "int32",
-                                        "minimum": 0
+                                        "minimum": 0,
+                                        "description": "A negative value is refused"
                                     },
                                     "distanceRemaining": {
                                         "type": "number",
                                         "format": "float",
-                                        "minimum": 0
+                                        "minimum": 0,
+                                        "description": "In nautical miles; stored for the ACARS map in the airline's UNITS, rounded"
                                     },
                                     "timeRemaining": {
                                         "type": "number",
@@ -876,7 +1357,12 @@
                                     },
                                     "phase": {
                                         "type": "string",
-                                        "pattern": "^BOARDING|PUSH_BACK|TAXI|TAKE_OFF|REJECTED_TAKE_OFF|CLIMB_OUT|CLIMB|CRUISE|DESCENT|APPROACH|FINAL|LANDED|GO_AROUND|TAXI_TO_GATE|DEBOARDING|DIVERTED$"
+                                        "pattern": "^BOARDING|PRE_FLIGHT|PUSH_BACK|TAXI|TAXI_OUT|TAKE_OFF|REJECTED_TAKE_OFF|CLIMB_OUT|CLIMB|CRUISE|DESCENT|APPROACH|FINAL|LANDED|GO_AROUND|TAXI_TO_GATE|TAXI_IN|DEBOARDING|COMPLETE|DIVERTED$",
+                                        "description": "The flight phase, compared without case: smartCARS 3's names, or the generic names PRE_FLIGHT, TAXI_OUT, TAXI_IN and COMPLETE (capability flight-phases), shown on the ACARS map like BOARDING, TAXI, TAXI_TO_GATE and DEBOARDING. An empty, missing or unknown value keeps the phase last shown for this flight"
+                                    },
+                                    "paused": {
+                                        "type": "boolean",
+                                        "description": "Optional. true shows Paused as the phase on the ACARS map while it lasts"
                                     },
                                     "network": {
                                         "type": "string",
@@ -898,12 +1384,11 @@
                         "description": "200 - The flight was updated, or it was already filed and nothing changed"
                     },
                     "400": {
-                        "description": "400 - Invalid type",
+                        "description": "400 - Invalid request data, or a negative groundSpeed or distanceRemaining (`invalid_request`)",
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "type": "object",
-                                    "$ref": "#/components/schemas/Error"
+                                    "$ref": "#/components/schemas/Refusal"
                                 }
                             }
                         }
@@ -1167,7 +1652,7 @@
         "/flights/complete": {
             "post": {
                 "summary": "Complete Flight",
-                "description": "Complete and file a PIREP for an ongoing flight",
+                "description": "Complete and file a PIREP for an ongoing flight. The PIREP's source names the client: smartCARS 3, unless the User-Agent is smartCARS/<major> with major 4 or later, then smartCARS <major>, followed by the User-Agent comment in parentheses (1 to 20 letters, digits, spaces, '.', '-' or '_', starting with a letter or digit) shortened to fit phpVMS's 25-character column. The optional values below are stored, each one only when valid and storable, in the module's own table, keyed by the PIREP; phpVMS 5's pages do not show them. When phpVMS takes the filing as a duplicate and the earlier PIREP is answered, nothing of this filing is written onto it",
                 "requestBody": {
                     "content": {
                         "application/json": {
@@ -1175,6 +1660,7 @@
                                 "type": "object",
                                 "required": [
                                     "bidID",
+                                    "aircraft",
                                     "remainingLoad",
                                     "flightTime",
                                     "landingRate",
@@ -1195,10 +1681,15 @@
                                             }
                                         ]
                                     },
+                                    "aircraft": {
+                                        "type": "integer",
+                                        "description": "The aircraft flown. Filed only when it exists, is enabled and, with RESTRICT_AIRCRAFT_RANKS, the pilot's rank allows it; otherwise the booking's aircraft is filed"
+                                    },
                                     "remainingLoad": {
                                         "type": "integer",
                                         "format": "int32",
-                                        "minimum": 0
+                                        "minimum": 0,
+                                        "description": "Filed as the load by a client that is not smartCARS 4 or later, when neither passengers (types P and H) nor cargo (type C) is given, rounded; a value the load column cannot hold lets phpVMS compute the load. smartCARS 4 or later without passengers or cargo files an empty load, so phpVMS computes one from its load factor"
                                     },
                                     "flightTime": {
                                         "type": "number",
@@ -1231,6 +1722,74 @@
                                     },
                                     "comments": {
                                         "type": "string"
+                                    },
+                                    "score": {
+                                        "type": "number",
+                                        "format": "float",
+                                        "minimum": 0,
+                                        "maximum": 100,
+                                        "description": "Optional. Flight score out of 100, stored rounded"
+                                    },
+                                    "cruiseLevel": {
+                                        "type": "number",
+                                        "format": "float",
+                                        "exclusiveMinimum": 0,
+                                        "description": "Optional. Cruise level in feet, stored rounded"
+                                    },
+                                    "blockFuel": {
+                                        "type": "number",
+                                        "format": "float",
+                                        "exclusiveMinimum": 0,
+                                        "description": "Optional. Fuel on board at off-block, in lbs"
+                                    },
+                                    "zfw": {
+                                        "type": "number",
+                                        "format": "float",
+                                        "exclusiveMinimum": 0,
+                                        "description": "Optional. Zero fuel weight, in lbs"
+                                    },
+                                    "blockOffTime": {
+                                        "type": "string",
+                                        "format": "date-time",
+                                        "description": "Optional. Off-block time, ISO 8601 (UTC when it has no offset), stored in UTC. Both block times are dropped when it falls after blockOnTime"
+                                    },
+                                    "blockOnTime": {
+                                        "type": "string",
+                                        "format": "date-time",
+                                        "description": "Optional. On-block time, ISO 8601 (UTC when it has no offset), stored in UTC"
+                                    },
+                                    "blockTime": {
+                                        "type": "number",
+                                        "format": "float",
+                                        "exclusiveMinimum": 0,
+                                        "description": "Optional. Block time in decimal hours, stored in minutes"
+                                    },
+                                    "passengers": {
+                                        "type": "integer",
+                                        "minimum": 0,
+                                        "description": "Optional. Passengers flown; filed as the PIREP's load on a flight of type P or H, and stored. A value of 0 lets phpVMS compute the load"
+                                    },
+                                    "cargo": {
+                                        "type": "number",
+                                        "format": "float",
+                                        "minimum": 0,
+                                        "description": "Optional. Cargo flown in lbs; filed as the PIREP's load on a flight of type C, converted to kg when CARGO_UNITS is kg or kgs and rounded, and stored in lbs. A value of 0 lets phpVMS compute the load"
+                                    },
+                                    "network": {
+                                        "type": "string",
+                                        "maxLength": 32,
+                                        "description": "Optional. The network flown on; stored only when printable ASCII"
+                                    },
+                                    "simVersion": {
+                                        "type": "string",
+                                        "maxLength": 64,
+                                        "description": "Optional. The simulator and its version; stored only when printable ASCII"
+                                    },
+                                    "distanceFlown": {
+                                        "type": "number",
+                                        "format": "float",
+                                        "exclusiveMinimum": 0,
+                                        "description": "Optional. Distance flown in nautical miles, filed as the PIREP's distance in the airline's UNITS, rounded; without it, or when the distance column cannot hold it, phpVMS computes the airport-to-airport distance"
                                     }
                                 }
                             }
@@ -1251,6 +1810,15 @@
                                         "pirepID": {
                                             "type": "integer",
                                             "format": "int32"
+                                        },
+                                        "status": {
+                                            "type": "string",
+                                            "enum": [
+                                                "accepted",
+                                                "pending",
+                                                "rejected"
+                                            ],
+                                            "description": "The PIREP's state read after filing (a phpVMS add-on may accept or reject it at filing); on a retry or a duplicate, the current state of the PIREP answered. Absent for any other state"
                                         }
                                     }
                                 }
@@ -1258,12 +1826,11 @@
                         }
                     },
                     "400": {
-                        "description": "400 - Invalid type",
+                        "description": "400 - Invalid request data (`invalid_request`)",
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "type": "object",
-                                    "$ref": "#/components/schemas/Error"
+                                    "$ref": "#/components/schemas/Refusal"
                                 }
                             }
                         }
@@ -1676,9 +2243,28 @@
             "get": {
                 "summary": "Get Airports",
                 "description": "Get all the available departures and destinations",
+                "parameters": [
+                    {
+                        "name": "If-None-Match",
+                        "in": "header",
+                        "required": false,
+                        "schema": {
+                            "type": "string"
+                        },
+                        "description": "The ETag of the list the client already holds; several may be given, separated by commas, and a W/ prefix is ignored. When one matches the current list, the answer is 304 with no body."
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "200 - Return a list of all available airports",
+                        "headers": {
+                            "ETag": {
+                                "description": "Identifies the exact body. Send it back as If-None-Match to skip an unchanged list.",
+                                "schema": {
+                                    "type": "string"
+                                }
+                            }
+                        },
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -1686,6 +2272,17 @@
                                     "items": {
                                         "$ref": "#/components/schemas/Airport"
                                     }
+                                }
+                            }
+                        }
+                    },
+                    "304": {
+                        "description": "304 - The list is unchanged since the ETag sent in If-None-Match; the body is empty",
+                        "headers": {
+                            "ETag": {
+                                "description": "The ETag of the unchanged list.",
+                                "schema": {
+                                    "type": "string"
                                 }
                             }
                         }
@@ -1729,10 +2326,29 @@
         "/data/aircraft": {
             "get": {
                 "summary": "Get Aircraft",
-                "description": "Get all the available aircraft",
+                "description": "Get all the enabled aircraft. The list depends on the signed-in pilot (restriction), so its ETag does too",
+                "parameters": [
+                    {
+                        "name": "If-None-Match",
+                        "in": "header",
+                        "required": false,
+                        "schema": {
+                            "type": "string"
+                        },
+                        "description": "The ETag of the list the client already holds; several may be given, separated by commas, and a W/ prefix is ignored. When one matches the current list, the answer is 304 with no body."
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "200 - Return a list of all available aircraft",
+                        "headers": {
+                            "ETag": {
+                                "description": "Identifies the exact body. Send it back as If-None-Match to skip an unchanged list.",
+                                "schema": {
+                                    "type": "string"
+                                }
+                            }
+                        },
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -1740,6 +2356,17 @@
                                     "items": {
                                         "$ref": "#/components/schemas/Aircraft"
                                     }
+                                }
+                            }
+                        }
+                    },
+                    "304": {
+                        "description": "304 - The list is unchanged since the ETag sent in If-None-Match; the body is empty",
+                        "headers": {
+                            "ETag": {
+                                "description": "The ETag of the unchanged list.",
+                                "schema": {
+                                    "type": "string"
                                 }
                             }
                         }
@@ -1786,7 +2413,7 @@
                 "description": "Get the latest news",
                 "responses": {
                     "200": {
-                        "description": "200 - Return the most recent news from the community",
+                        "description": "200 - Return the most recent news from the community; all four fields are null when there is no news",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -1799,17 +2426,22 @@
                                     ],
                                     "properties": {
                                         "title": {
-                                            "type": "string"
+                                            "type": "string",
+                                            "nullable": true
                                         },
                                         "body": {
-                                            "type": "string"
+                                            "type": "string",
+                                            "nullable": true
                                         },
                                         "postedAt": {
                                             "type": "string",
-                                            "format": "date-time"
+                                            "format": "date-time",
+                                            "nullable": true
                                         },
                                         "postedBy": {
-                                            "type": "string"
+                                            "type": "string",
+                                            "nullable": true,
+                                            "description": "The author text stored with the news; null when it is empty"
                                         }
                                     }
                                 }
@@ -1855,7 +2487,7 @@
         "/pireps/search": {
             "get": {
                 "summary": "Search PIREPs",
-                "description": "Search for PIREPs with the given filters",
+                "description": "Search for PIREPs with the given filters. Lists only filed PIREPs (pending, accepted or rejected)",
                 "parameters": [
                     {
                         "in": "query",
@@ -1873,7 +2505,7 @@
                             "type": "string",
                             "pattern": "^[A-Z]{4}$"
                         },
-                        "description": "The ICAO code for the departure airport"
+                        "description": "The ICAO code for the arrival airport"
                     },
                     {
                         "in": "query",
@@ -1898,9 +2530,9 @@
                         "name": "status",
                         "schema": {
                             "type": "string",
-                            "pattern": "^Accepted|Pending|Rejected$"
+                            "pattern": "^Accepted|Pending|Rejected|Denied$"
                         },
-                        "description": "The status of the PIREP to search for"
+                        "description": "The status of the PIREP to search for, compared without case; Denied means the same as Rejected"
                     },
                     {
                         "in": "query",
@@ -1935,7 +2567,8 @@
                                             "status",
                                             "flightTime",
                                             "landingRate",
-                                            "fuelUsed"
+                                            "fuelUsed",
+                                            "score"
                                         ],
                                         "properties": {
                                             "id": {
@@ -1968,7 +2601,8 @@
                                             },
                                             "distance": {
                                                 "type": "number",
-                                                "format": "float"
+                                                "format": "float",
+                                                "description": "In nautical miles, rounded to one decimal"
                                             },
                                             "flightType": {
                                                 "type": "string",
@@ -2003,9 +2637,28 @@
                                                 "type": "number",
                                                 "format": "float",
                                                 "minimum": 0
+                                            },
+                                            "score": {
+                                                "type": [
+                                                    "integer",
+                                                    "null"
+                                                ],
+                                                "minimum": 0,
+                                                "maximum": 100,
+                                                "description": "The score sent when the PIREP was filed, 1 to 100, or null when none was stored (a PIREP filed before 2.0.0 or by another client, or a score of 0)"
                                             }
                                         }
                                     }
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "400 - A filter of the wrong type, or an unknown status (`invalid_request`)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Refusal"
                                 }
                             }
                         }
@@ -2085,7 +2738,8 @@
                                             "type": "array",
                                             "items": {
                                                 "type": "string"
-                                            }
+                                            },
+                                            "description": "One line per event, <eventTimestamp> - <message>, built from the flight data the module stored at filing; for a PIREP without it, the lines of the PIREP's log"
                                         },
                                         "flightData": {
                                             "type": "array",
@@ -2227,7 +2881,7 @@
                     },
                     "code": {
                         "type": "string",
-                        "description": "Set on the refusals added or changed in 2.0.0, see the Refusal schema"
+                        "description": "Set on the refusals added or changed in 2.0.0, invalid_request on every refusal of invalid request data; see the Refusal schema"
                     }
                 }
             },
@@ -2295,10 +2949,18 @@
                         "pattern": "^[A-Z]{1}[A-Z0-9]{1,3}$"
                     },
                     "name": {
-                        "type": "string"
+                        "type": "string",
+                        "description": "The aircraft's full name; with the aircraftName setting at detailed, followed by its registration in parentheses"
+                    },
+                    "registration": {
+                        "type": "string",
+                        "description": "The aircraft's registration"
                     },
                     "serviceCeiling": {
-                        "type": "string"
+                        "type": "integer",
+                        "format": "int32",
+                        "nullable": true,
+                        "description": "Always null: phpVMS 5 has no service ceiling for an aircraft"
                     },
                     "maximumPassengers": {
                         "type": "integer",
@@ -2306,12 +2968,29 @@
                         "minimum": 0
                     },
                     "maximumCargo": {
-                        "type": "integer",
-                        "format": "int32",
-                        "minimum": 0
+                        "type": "number",
+                        "minimum": 0,
+                        "description": "In lbs, converted from kg when CARGO_UNITS is kg or kgs"
                     },
                     "minimumRank": {
-                        "type": "string"
+                        "oneOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "integer"
+                            }
+                        ],
+                        "nullable": true,
+                        "description": "The name of the lowest rank allowed on the aircraft, its ID when no rank has it, null when none is set. restriction says whether the signed-in pilot may fly it"
+                    },
+                    "restriction": {
+                        "type": "string",
+                        "enum": [
+                            "rank"
+                        ],
+                        "nullable": true,
+                        "description": "rank when RESTRICT_AIRCRAFT_RANKS is on and the aircraft's rank level is above the signed-in pilot's; null when the pilot may fly it. A client treats any other value, or none, as allowed"
                     }
                 }
             },
@@ -2351,12 +3030,20 @@
                         "type": "string",
                         "pattern": "^[A-Z]{4}$"
                     },
+                    "alternateAirport": {
+                        "type": [
+                            "string",
+                            "null"
+                        ],
+                        "description": "Always null: phpVMS 5 schedules have no alternate airport"
+                    },
                     "route": {
                         "type": "array",
                         "items": {
                             "type": "string",
                             "pattern": "^((0?[1-9]|[1-2]\\d|3[0-6])[LCR]?)|([A-Z]{5})|([A-Z]{3})|([A-Z]{1-3})$"
-                        }
+                        },
+                        "description": "flights/search and flights/search/arrivals send an empty array for a schedule without a route; flights/bookings leaves the key out"
                     },
                     "aircraft": {
                         "oneOf": [
@@ -2380,7 +3067,8 @@
                     "distance": {
                         "type": "number",
                         "format": "float",
-                        "minimum": 0
+                        "minimum": 0,
+                        "description": "In nautical miles, whatever the airline's UNITS, rounded to one decimal"
                     },
                     "departureTime": {
                         "type": "string",
@@ -2393,7 +3081,8 @@
                     "flightTime": {
                         "type": "number",
                         "format": "float",
-                        "minimum": 0
+                        "minimum": 0,
+                        "description": "In decimal hours (phpVMS 5 stores 2.30 for 2 h 30, sent as 2.5); flights/search and flights/search/arrivals round it to 2 decimals"
                     },
                     "daysOfWeek": {
                         "type": "array",
@@ -2510,6 +3199,10 @@
                     "expiry": {
                         "type": "integer",
                         "format": "unix-time"
+                    },
+                    "extensions": {
+                        "$ref": "#/components/schemas/Extensions",
+                        "description": "The pilot's custom field values (phpVMS 5 pilot fields), private fields included"
                     }
                 }
             },
@@ -2526,7 +3219,20 @@
                     },
                     "code": {
                         "type": "string",
-                        "description": "One of pilot_pending, pilot_rejected, pilot_suspended, too_many_attempts, booking_not_found, booking_limit, booking_failed, flight_already_booked, invalid_request, unknown_airport, no_active_flight, flight_already_filed, flight_busy"
+                        "description": "One of pilot_pending, pilot_rejected, pilot_suspended, too_many_attempts, booking_not_found, booking_limit, booking_failed, flight_already_booked, invalid_request, unknown_airport, no_active_flight, flight_already_filed, flight_busy. booking_failed and flight_busy are this module's own"
+                    }
+                }
+            },
+            "Extensions": {
+                "type": "object",
+                "description": "The site's own data, which the client keeps and passes on without using it. This module sends the phpVMS 5 pilot custom fields as fields, keyed by the field title, with each value as phpVMS stores it; a field without a value is left out. It is absent when nothing is left, and when its JSON text would exceed 16 KiB",
+                "additionalProperties": true,
+                "properties": {
+                    "fields": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "string"
+                        }
                     }
                 }
             }
