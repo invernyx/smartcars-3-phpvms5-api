@@ -74,7 +74,7 @@ function migrateModuleSchema(Database $database)
         'smartCARS3_LoginAttempts' => 'pilotID INT PRIMARY KEY, windowStart INT NOT NULL, failures INT NOT NULL',
         'smartCARS3_FiledFlights' => 'pilotID INT NOT NULL, bidID INT NOT NULL, pirepID INT NOT NULL, filedAt INT NOT NULL, PRIMARY KEY (pilotID, bidID)',
         'smartCARS3_PirepData' => 'pirepID INT NOT NULL PRIMARY KEY, pilotID INT NOT NULL, score TINYINT UNSIGNED NULL, cruiseLevel INT NULL, blockFuel FLOAT NULL, zfw FLOAT NULL, blockOffTime DATETIME NULL, blockOnTime DATETIME NULL, blockTime INT NULL, passengers INT NULL, cargo FLOAT NULL, network VARCHAR(32) NULL, simVersion VARCHAR(64) NULL, filedAt INT NOT NULL',
-        'smartCARS3_Flights' => "uuid VARCHAR(64) NOT NULL PRIMARY KEY, pilotID INT NOT NULL, bidID INT NULL, kind VARCHAR(8) NOT NULL, code VARCHAR(3) NULL, flightnum VARCHAR(10) NULL, depicao VARCHAR(4) NULL, arricao VARCHAR(4) NULL, aircraftID INT NULL, route TEXT NULL, cruise INT NULL, diversion VARCHAR(4) NULL, state VARCHAR(10) NOT NULL DEFAULT 'open', pirepID INT NULL, createdAt INT NOT NULL, updatedAt INT NOT NULL, INDEX flightPilotState (pilotID, state)",
+        'smartCARS3_Flights' => "uuid VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL PRIMARY KEY, pilotID INT NOT NULL, bidID INT NULL, kind VARCHAR(8) NOT NULL, code VARCHAR(3) NULL, flightnum VARCHAR(10) NULL, depicao VARCHAR(4) NULL, arricao VARCHAR(4) NULL, aircraftID INT NULL, route TEXT NULL, cruise INT NULL, diversion VARCHAR(4) NULL, state VARCHAR(10) NOT NULL DEFAULT 'open', pirepID INT NULL, createdAt INT NOT NULL, updatedAt INT NOT NULL, INDEX flightPilotState (pilotID, state), INDEX flightStateUpdated (state, updatedAt)",
         'smartCARS3_FlightAnalyses' => 'pirepID INT NOT NULL PRIMARY KEY, pilotID INT NOT NULL, formatVersion SMALLINT NOT NULL, touchdownRateFpm DECIMAL(8,2) NULL, landingGrade VARCHAR(32) NULL, flightScore DECIMAL(5,2) NULL, landingAnalysis MEDIUMTEXT NULL, flightScoreData MEDIUMTEXT NULL, approachTrail MEDIUMTEXT NULL, takeoffAnalysis MEDIUMTEXT NULL, takeoffTrail MEDIUMTEXT NULL, debrief MEDIUMTEXT NULL, signedLandingAnalysis MEDIUMTEXT NULL, signedTakeoffAnalysis MEDIUMTEXT NULL, landingVerified TINYINT NOT NULL DEFAULT 0, takeoffVerified TINYINT NOT NULL DEFAULT 0, updatedAt INT NOT NULL',
     );
     foreach ($tables as $table => $definition) {
@@ -90,12 +90,12 @@ function migrateModuleSchema(Database $database)
     if (!addModuleIndex($database, 'smartCARS3_Sessions', 'sessionLookup', 'sessionID(64)'))
         return false;
 
-    if (!addModuleColumn($database, 'smartCARS3_PirepData', 'trackingID', 'VARCHAR(64) NULL'))
+    if (!addModuleColumn($database, 'smartCARS3_PirepData', 'trackingID', 'VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL'))
         return false;
     if (!addModuleColumn($database, 'smartCARS3_PirepData', 'plannedArrival', 'VARCHAR(4) NULL'))
         return false;
     // A booked flight's positions are found by its bid; a free flight's (bid 0) by its uuid.
-    if (!addModuleColumn($database, 'smartCARS3_OngoingFlights', 'uuid', 'VARCHAR(64) NULL'))
+    if (!addModuleColumn($database, 'smartCARS3_OngoingFlights', 'uuid', 'VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL'))
         return false;
     if (!addModuleIndex($database, 'smartCARS3_OngoingFlights', 'ongoingFlightUuid', 'uuid'))
         return false;

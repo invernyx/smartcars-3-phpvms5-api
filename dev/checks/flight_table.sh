@@ -101,3 +101,16 @@ expect_json '.[] | select((.id | tostring) == "1") | .name' "$plain_name ($regis
 clear_module_config
 request GET data/aircraft "" "$session"
 expect_json '.[] | select((.id | tostring) == "1") | .name' "$plain_name"
+
+check "Tracking ids are stored ascii_bin, so a case variant of a uuid is another flight"
+session=$(login 1 password)
+request GET data/news "" "$session"
+for column in smartCARS3_Flights.uuid smartCARS3_PirepData.trackingID smartCARS3_OngoingFlights.uuid; do
+    collation=$(sql "SELECT COLLATION_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = '${column%%.*}' AND COLUMN_NAME = '${column#*.}'")
+    [ "$collation" = ascii_bin ] || fail "$column has collation $collation, expected ascii_bin"
+done
+now=$(date +%s)
+sql "INSERT INTO smartCARS3_Flights (uuid, pilotID, kind, state, createdAt, updatedAt) VALUES ('caseCheckA1', 1, 'free', 'open', $now, $now)"
+sql "INSERT INTO smartCARS3_Flights (uuid, pilotID, kind, state, createdAt, updatedAt) VALUES ('CASECHECKA1', 1, 'free', 'open', $now, $now)" || fail "a case variant of a uuid collides with it"
+[ "$(sql "SELECT GROUP_CONCAT(uuid) FROM smartCARS3_Flights WHERE uuid = 'casecheckA1'")" = NULL ] || fail "a case variant of a uuid resolves to a stored flight"
+[ "$(sql "SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'smartCARS3_Flights' AND INDEX_NAME = 'flightStateUpdated'")" = 2 ] || fail "smartCARS3_Flights has no (state, updatedAt) index"

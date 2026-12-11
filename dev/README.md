@@ -60,7 +60,7 @@ expect_json 'length' 1
 - `login USERNAME PASSWORD` prints the session.
 - `sql "QUERY"` prints the rows tab-separated; `reset_fixtures` reloads `seed.sql`.
 - `set_config NAME PHP_VALUE` sets a phpVMS config value (`set_config DISABLE_BIDS_ON_BID true`), applied after phpVMS's own defaults; `clear_config` removes every override.
-- `set_module_config 'PHP_ARRAY_BODY'` writes the module's `smartcars-config.php` (`set_module_config "'freeFlights' => true, 'diversions' => false"`), merged over the sample like a site's own file; `clear_module_config` deletes it, so the sample's values apply again.
+- `set_module_config 'PHP_ARRAY_BODY'` writes the module's `smartcars-config.php` (`set_module_config "'freeFlights' => true, 'diversions' => false"`), merged over the sample like a site's own file; `clear_module_config` deletes it, so the sample's values apply again; as on a site, the module copies the sample into that writable folder as `smartcars-config.php` on its next request that reads the settings.
 
 ## Release archive
 

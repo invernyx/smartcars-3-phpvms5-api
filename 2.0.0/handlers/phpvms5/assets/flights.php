@@ -2,7 +2,6 @@
 require_once(__DIR__ . '/filing.php');
 
 define('TRACKING_ID_LENGTH', 12);
-define('TRACKING_ID_ATTEMPTS', 3);
 define('TRACKING_ID_CHARACTERS', '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ');
 define('OPEN_FLIGHT_RETENTION_SECONDS', 48 * 3600);
 define('CLOSED_FLIGHT_RETENTION_SECONDS', 7 * 24 * 3600);
@@ -24,7 +23,7 @@ function createFlight(Database $database, array $fields)
 {
     $now = time();
     $row = array(
-        'uuid' => null,
+        'uuid' => newTrackingId(),
         'pilotID' => intval($fields['pilotID']),
         'bidID' => isset($fields['bidID']) ? intval($fields['bidID']) : null,
         'kind' => $fields['kind'] === 'free' ? 'free' : 'booked',
@@ -36,17 +35,12 @@ function createFlight(Database $database, array $fields)
         $row[$name] = isset($fields[$name]) ? (string) $fields[$name] : null;
     foreach (array('aircraftID', 'cruise') as $name)
         $row[$name] = isset($fields[$name]) ? intval($fields[$name]) : null;
-    // The key's collation ignores case, so a new id can collide with one differing only in case.
-    for ($attempt = 0; $attempt < TRACKING_ID_ATTEMPTS; $attempt++) {
-        $row['uuid'] = newTrackingId();
-        // Database prepares outside its try, so a statement the server rejects throws instead of answering null.
-        try {
-            $isWritten = $database->insert('smartCARS3_Flights', $row) === true;
-        } catch (Exception $e) {
-            $isWritten = false;
-        }
-        if ($isWritten)
+    // Database prepares outside its try, so a statement the server rejects throws instead of answering null.
+    try {
+        if ($database->insert('smartCARS3_Flights', $row) === true)
             return $row['uuid'];
+    } catch (Exception $e) {
+        error_log('smartCARS: writing a flight row failed: ' . $e->getMessage());
     }
     error_log('smartCARS: the flight row for pilot ' . $row['pilotID'] . ' could not be written');
     return false;
@@ -59,6 +53,7 @@ function findFlight(Database $database, $pilotId, $uuid)
     try {
         $rows = $database->fetch('SELECT * FROM smartCARS3_Flights WHERE uuid = ? AND pilotID = ?', array($uuid, $pilotId));
     } catch (Exception $e) {
+        error_log('smartCARS: reading a flight row failed: ' . $e->getMessage());
         $rows = null;
     }
     if ($rows === null) {
@@ -66,7 +61,7 @@ function findFlight(Database $database, $pilotId, $uuid)
         return false;
     }
     foreach ($rows as $row) {
-        // The column's collation ignores case and trailing spaces, so the exact match is made here.
+        // ascii_bin still ignores trailing spaces, so the exact match is made here.
         if ($row['uuid'] === $uuid)
             return $row;
     }
@@ -97,14 +92,14 @@ function withFlightLock(Database $database, array $resolved, callable $callback)
     return withModuleLock($database, 'flight_' . md5($uuid), 'flight ' . $uuid, $callback);
 }
 
-function markFlight(Database $database, $uuid, $state, $pirepId)
+function markFlight(Database $database, $pilotId, $uuid, $state, $pirepId)
 {
     if (!in_array($state, array('open', 'filed', 'cancelled'), true))
         return false;
     return runModuleStatement(
         $database,
-        'UPDATE smartCARS3_Flights SET state = ?, pirepID = ?, updatedAt = ? WHERE uuid = ?',
-        array($state, $pirepId === null ? null : intval($pirepId), time(), $uuid)
+        'UPDATE smartCARS3_Flights SET state = ?, pirepID = ?, updatedAt = ? WHERE uuid = ? AND pilotID = ?',
+        array($state, $pirepId === null ? null : intval($pirepId), time(), $uuid, intval($pilotId))
     );
 }
 
