@@ -66,6 +66,7 @@ if ($status !== null && $status !== '') {
             $parameters[':status'] = 0;
             break;
         case 'rejected':
+        case 'denied':
             $parameters[':status'] = 2;
             break;
         default:
@@ -82,6 +83,8 @@ if ($aircraftFilter !== null && $aircraftFilter !== '') {
 $query .= ' ORDER BY p.submitdate DESC LIMIT 100';
 
 $results = $database->fetch($query, $parameters);
+if ($results === null)
+    error(500, 'The PIREPs could not be read');
 foreach($results as $index=>$result)
 {
     // Correct datetime to digit

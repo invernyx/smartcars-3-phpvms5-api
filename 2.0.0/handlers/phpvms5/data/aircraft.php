@@ -33,7 +33,7 @@ foreach ($aircrafts as $aircraft) {
         'serviceCeiling' => null,
         'registration' => $aircraft['registration'],
         'maximumPassengers' => $aircraft['maximumPassengers'],
-        'maximumCargo' => isCargoInKilograms() ? cargoToLbs($aircraft['maxcargo']) : $aircraft['maxcargo'],
+        'maximumCargo' => cargoToLbs($aircraft['maxcargo']),
         'minimumRank' => $minimumRank,
         'restriction' => $isRankRestricted && intval($aircraft['ranklevel']) > $pilotRankLevel ? 'rank' : null,
     );

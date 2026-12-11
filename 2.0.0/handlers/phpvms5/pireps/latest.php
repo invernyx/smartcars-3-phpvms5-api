@@ -24,6 +24,8 @@ LEFT JOIN smartCARS3_PirepData AS d ON d.pirepID = p.pirepid
 WHERE p.pilotid=:pilotid AND p.accepted IN (0, 1, 2) ORDER BY p.submitdate DESC LIMIT 1';
 $parameters = array(':pilotid' => $pilotID);
 $results = $database->fetch($query, $parameters);
+if ($results === null)
+    error(500, 'The PIREPs could not be read');
 
 foreach($results as $index=>$result)
 {

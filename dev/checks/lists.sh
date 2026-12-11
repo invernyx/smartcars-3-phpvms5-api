@@ -110,10 +110,25 @@ clear_config
 request GET pireps/search "" "$pilot1"
 expect_json '.[0].distance * 10 | round' 1630
 
+check "pireps/search filters by status, rejected and denied both meaning rejected"
+sql "INSERT INTO phpvms_pireps (pirepid, pilotid, code, flightnum, depicao, arricao, route, route_details, aircraft, flighttime, flighttime_stamp, distance, landingrate, submitdate, modifieddate, accepted, log, \`load\`, fuelused, price, pilotpay, expenses, expenselist, revenue, source, exported, rawdata) VALUES (3, 1, 'VMS', '200', 'KBOS', 'KJFK', '', '', '1', '1.15', '01:15:00', 163, -100, NOW(), NOW(), 2, '', 120, 3500, 150, 18, 0, '', 0, 'smartCARS', 0, '')"
+for status in rejected Rejected denied; do
+    request GET "pireps/search?status=$status" "" "$pilot1"
+    expect_status 200
+    expect_json '[.[] | .id | tonumber] | join(",")' 3
+    expect_json '.[0].status' Rejected
+done
+request GET 'pireps/search?status=accepted' "" "$pilot1"
+expect_status 200
+expect_json '[.[] | .id | tonumber] | join(",")' 1
+sql 'DELETE FROM phpvms_pireps WHERE pirepid = 3'
+
 check "pireps/search refuses an invalid status with invalid_request"
-request GET 'pireps/search?status=denied' "" "$pilot1"
-expect_status 400
-expect_json .code invalid_request
+for status in bogus acceptedx; do
+    request GET "pireps/search?status=$status" "" "$pilot1"
+    expect_status 400
+    expect_json .code invalid_request
+done
 
 check "pireps/details answers flightLog lines from the stored flight data, a * staying in its line"
 flight_data='[{"eventId":1,"eventTimestamp":"2026-01-01 12:00:00","eventElapsedTime":0,"eventCondition":null,"message":"Boarding started"},{"eventId":2,"eventTimestamp":"2026-01-01 12:05:00","eventElapsedTime":300,"eventCondition":null,"message":"Comment: rated 5*"}]'

@@ -25,7 +25,11 @@ function pilotExtensions(Database $database, $pilotId)
     // An object even when every title is numeric, which json_encode would turn into a list.
     $extensions = array('fields' => (object) $fields);
     $json = json_encode($extensions);
-    return $json === false || strlen($json) > PILOT_EXTENSIONS_MAX_BYTES ? null : $extensions;
+    if ($json === false) {
+        error_log('smartCARS: the custom fields of pilot ' . intval($pilotId) . ' could not be encoded: ' . json_last_error_msg());
+        return null;
+    }
+    return strlen($json) > PILOT_EXTENSIONS_MAX_BYTES ? null : $extensions;
 }
 
 function pilotProfile(Database $database, array $pilot, $session, $expiry)
