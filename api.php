@@ -186,9 +186,9 @@ if (count($requestURL) > 0) {
     $routes = array(
         'pilot/login', 'pilot/resume', 'pilot/verify', 'pilot/statistics',
         'flights/book', 'flights/bookings', 'flights/cancel', 'flights/charter', 'flights/complete',
-        'flights/destinations', 'flights/rebook', 'flights/search', 'flights/search/arrivals', 'flights/start',
-        'flights/unbook', 'flights/update',
-        'pireps/details', 'pireps/latest', 'pireps/search',
+        'flights/destinations', 'flights/divert', 'flights/free/start', 'flights/rebook', 'flights/search',
+        'flights/search/arrivals', 'flights/start', 'flights/unbook', 'flights/update',
+        'pireps/analyses', 'pireps/analyses/search', 'pireps/details', 'pireps/latest', 'pireps/search',
         'data/aircraft', 'data/airports', 'data/news',
     );
     $openRoutes = array('pilot/login', 'pilot/resume', 'pilot/verify');
@@ -230,5 +230,9 @@ if (count($requestURL) > 0) {
         $pilotID = intval($pilot['pilotid']);
     }
 
-    require_once($handlerFolder . '/' . $route . '.php');
+    $routeFile = $handlerFolder . '/' . $route . '.php';
+    if (!file_exists($routeFile)) {
+        error(404, 'The handler provided could not be found');
+    }
+    require_once($routeFile);
 }

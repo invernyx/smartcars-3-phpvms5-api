@@ -7,8 +7,13 @@ define('BID_LOCK_TIMEOUT_SECONDS', 10);
 
 function withBidLock(Database $database, $bidId, callable $work)
 {
+    return withModuleLock($database, 'bid_' . intval($bidId), 'bid ' . intval($bidId), $work);
+}
+
+function withModuleLock(Database $database, $name, $label, callable $work)
+{
     // GET_LOCK names are server-wide, so the database name keeps two sites on one MySQL server apart.
-    $lockName = 'smartcars_' . substr(md5(dbName), 0, 8) . '_bid_' . intval($bidId);
+    $lockName = 'smartcars_' . substr(md5(dbName), 0, 8) . '_' . $name;
     $lock = $database->fetch('SELECT GET_LOCK(?, ?) AS isObtained', array($lockName, BID_LOCK_TIMEOUT_SECONDS));
     if ($lock === null)
         error(500, 'The flight could not be locked');
@@ -20,7 +25,7 @@ function withBidLock(Database $database, $bidId, callable $work)
     try {
         $database->fetch('SELECT RELEASE_LOCK(?)', array($lockName));
     } catch (Exception $e) {
-        error_log('smartCARS: the lock on bid ' . intval($bidId) . ' could not be released: ' . $e->getMessage());
+        error_log('smartCARS: the lock on ' . $label . ' could not be released: ' . $e->getMessage());
     }
     return $result;
 }

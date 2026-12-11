@@ -1,0 +1,103 @@
+module_columns() {
+    sql "SELECT GROUP_CONCAT(COLUMN_NAME ORDER BY ORDINAL_POSITION) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = '$1'"
+}
+
+check "GET / lists flight-analyses, verified-analyses and divert, and not free-flights by default"
+request GET /
+expect_status 200
+expect_json '.capabilities | join(",")' arrival-search,destination-routes,divert,flight-analyses,flight-destinations,flight-phases,verified-analyses
+
+check "GET / lists free-flights while freeFlights is on"
+set_module_config "'freeFlights' => true"
+request GET /
+expect_status 200
+expect_json '.capabilities | index("free-flights") != null' true
+expect_json '.capabilities | index("divert") != null' true
+
+check "GET / leaves divert out while diversions is off"
+set_module_config "'diversions' => false"
+request GET /
+expect_status 200
+expect_json '.capabilities | index("divert") != null' false
+expect_json '.capabilities | index("flight-analyses") != null' true
+clear_module_config
+
+check "A module request moves a version 4 install to version 5 with the flight tables and columns"
+session=$(login 1 password)
+sql 'DROP TABLE IF EXISTS smartCARS3_Flights, smartCARS3_FlightAnalyses'
+sql 'ALTER TABLE smartCARS3_PirepData DROP COLUMN trackingID, DROP COLUMN plannedArrival'
+sql 'ALTER TABLE smartCARS3_OngoingFlights DROP COLUMN uuid'
+sql 'UPDATE smartCARS3_Schema SET version = 4'
+request GET data/news "" "$session"
+expect_status 200
+[ "$(sql 'SELECT MAX(version) FROM smartCARS3_Schema')" = 5 ] || fail "smartCARS3_Schema does not hold 5"
+[ "$(module_columns smartCARS3_Flights)" = uuid,pilotID,bidID,kind,code,flightnum,depicao,arricao,aircraftID,route,cruise,diversion,state,pirepID,createdAt,updatedAt ] || fail "smartCARS3_Flights columns: $(module_columns smartCARS3_Flights)"
+[ "$(module_columns smartCARS3_FlightAnalyses)" = pirepID,pilotID,formatVersion,touchdownRateFpm,landingGrade,flightScore,landingAnalysis,flightScoreData,approachTrail,takeoffAnalysis,takeoffTrail,debrief,signedLandingAnalysis,signedTakeoffAnalysis,landingVerified,takeoffVerified,updatedAt ] || fail "smartCARS3_FlightAnalyses columns: $(module_columns smartCARS3_FlightAnalyses)"
+[ "$(module_columns smartCARS3_PirepData)" = pirepID,pilotID,score,cruiseLevel,blockFuel,zfw,blockOffTime,blockOnTime,blockTime,passengers,cargo,network,simVersion,filedAt,trackingID,plannedArrival ] || fail "smartCARS3_PirepData columns: $(module_columns smartCARS3_PirepData)"
+[ "$(sql "SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'smartCARS3_OngoingFlights' AND COLUMN_NAME = 'uuid' AND IS_NULLABLE = 'YES'")" = 1 ] || fail "smartCARS3_OngoingFlights has no nullable uuid column"
+[ "$(sql "SELECT GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'smartCARS3_Flights' AND INDEX_NAME = 'flightPilotState'")" = pilotID,state ] || fail "smartCARS3_Flights has no (pilotID, state) index"
+
+check "flights/start answers the tracking id of a new open booked flight row"
+session=$(login 1 password)
+sql "INSERT INTO phpvms_bids (pilotid, routeid, dateadded) VALUES (1, 1, NOW())"
+bid_id=$(sql "SELECT MAX(bidid) FROM phpvms_bids WHERE pilotid = 1")
+request POST flights/start "{\"bidID\":$bid_id}" "$session"
+expect_status 200
+tracking_id=$(printf '%s' "$BODY" | jq -r '.trackingID')
+if ! printf '%s' "$tracking_id" | grep -Eq '^[0-9a-zA-Z]{12}$'; then
+    fail "trackingID is not 12 alphanumeric characters: $tracking_id"
+fi
+row=$(sql "SELECT pilotID, bidID, kind, state, pirepID IS NULL, diversion IS NULL FROM smartCARS3_Flights WHERE uuid = '$tracking_id'")
+[ "$row" = "$(printf '1\t%s\tbooked\topen\t1\t1' "$bid_id")" ] || fail "unexpected flight row: $row"
+request POST flights/start "{\"bidID\":$bid_id}" "$session"
+expect_status 200
+second_id=$(printf '%s' "$BODY" | jq -r '.trackingID')
+[ "$second_id" != "$tracking_id" ] || fail "a second start answered the same tracking id"
+[ "$(sql "SELECT COUNT(*) FROM smartCARS3_Flights WHERE bidID = $bid_id")" = 2 ] || fail "a second start did not write its own row"
+
+check "flights/start drops abandoned open rows and old filed or cancelled rows"
+session=$(login 1 password)
+sql "INSERT INTO phpvms_bids (pilotid, routeid, dateadded) VALUES (1, 2, NOW())"
+bid_id=$(sql "SELECT MAX(bidid) FROM phpvms_bids WHERE pilotid = 1")
+now=$(date +%s)
+sql "INSERT INTO smartCARS3_Flights (uuid, pilotID, bidID, kind, state, createdAt, updatedAt) VALUES
+    ('stale-open', 1, $bid_id, 'booked', 'open', $((now - 200000)), $((now - 49 * 3600))),
+    ('fresh-open', 1, $bid_id, 'booked', 'open', $((now - 200000)), $((now - 47 * 3600))),
+    ('old-filed', 1, $bid_id, 'booked', 'filed', $((now - 900000)), $((now - 8 * 86400))),
+    ('new-filed', 1, $bid_id, 'booked', 'filed', $((now - 900000)), $((now - 6 * 86400))),
+    ('old-cancelled', 7, NULL, 'free', 'cancelled', $((now - 900000)), $((now - 8 * 86400)))"
+request POST flights/start "{\"bidID\":$bid_id}" "$session"
+expect_status 200
+left=$(sql "SELECT GROUP_CONCAT(uuid ORDER BY uuid) FROM smartCARS3_Flights WHERE uuid IN ('stale-open', 'fresh-open', 'old-filed', 'new-filed', 'old-cancelled')")
+[ "$left" = fresh-open,new-filed ] || fail "expected fresh-open,new-filed to remain, got $left"
+
+check "flights/start answers 500 when the flight row cannot be written"
+session=$(login 1 password)
+sql "INSERT INTO phpvms_bids (pilotid, routeid, dateadded) VALUES (1, 4, NOW())"
+bid_id=$(sql "SELECT MAX(bidid) FROM phpvms_bids WHERE pilotid = 1")
+sql 'RENAME TABLE smartCARS3_Flights TO smartCARS3_FlightsAway'
+request POST flights/start "{\"bidID\":$bid_id}" "$session"
+sql 'RENAME TABLE smartCARS3_FlightsAway TO smartCARS3_Flights'
+expect_status 500
+
+check "The four new routes are whitelisted and need a session"
+for route in flights/free/start flights/divert pireps/analyses pireps/analyses/search; do
+    request POST "$route" '{}'
+    if [ "$STATUS" != 401 ]; then
+        fail "$route answered $STATUS, expected 401: $BODY"
+    fi
+done
+
+check "aircraftName detailed in smartcars-config.php adds the registration to data/aircraft names"
+session=$(login 1 password)
+request GET data/aircraft "" "$session"
+expect_status 200
+plain_name=$(printf '%s' "$BODY" | jq -r '.[] | select((.id | tostring) == "1") | .name')
+registration=$(printf '%s' "$BODY" | jq -r '.[] | select((.id | tostring) == "1") | .registration')
+set_module_config "'aircraftName' => 'detailed'"
+request GET data/aircraft "" "$session"
+expect_status 200
+expect_json '.[] | select((.id | tostring) == "1") | .name' "$plain_name ($registration)"
+clear_module_config
+request GET data/aircraft "" "$session"
+expect_json '.[] | select((.id | tostring) == "1") | .name' "$plain_name"

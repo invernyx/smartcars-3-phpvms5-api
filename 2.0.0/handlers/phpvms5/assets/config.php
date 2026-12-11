@@ -27,3 +27,15 @@ function aircraftNameFormat()
     $format = isset($config['aircraftName']) ? $config['aircraftName'] : 'plain';
     return $format === 'detailed' ? 'detailed' : 'plain';
 }
+
+function diversionsEnabled()
+{
+    $config = moduleConfig();
+    return !isset($config['diversions']) || (bool) $config['diversions'];
+}
+
+function freeFlightsEnabled()
+{
+    $config = moduleConfig();
+    return isset($config['freeFlights']) && (bool) $config['freeFlights'];
+}

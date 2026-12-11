@@ -3,7 +3,7 @@ request GET /
 expect_status 200
 expect_json .apiVersion 2.0.0
 expect_json .handler phpvms5
-expect_json '.capabilities | join(",")' arrival-search,destination-routes,flight-destinations,flight-phases
+expect_json '.capabilities | join(",")' arrival-search,destination-routes,divert,flight-analyses,flight-destinations,flight-phases,verified-analyses
 expect_header X-SmartCARS-Capability flight-phases
 
 check "GET /?v=1.0.2 falls back to 2.0.0"

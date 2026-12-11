@@ -13,6 +13,8 @@ It downloads phpVMS into `dev/.phpvms/site/` (gitignored) on the first run, writ
 - phpVMS: `http://localhost:8085/` (`WEB_PORT` changes the port)
 - the module: `http://localhost:8085/smartcars/api/phpvms5/`
 
+The module's `api.php`, `.htaccess`, `smartcars-config.sample.php` and version folder are mounted read-only one by one into `dev/.phpvms/site/smartcars/`, which stays writable: the module's `smartcars-config.php` lives there, out of the repository and the release archive. A new version folder needs its own line in `docker-compose.yml`.
+
 PHP 7.0 is the default, since it is the oldest version the module supports. Another version: `PHP_VERSION=8.2 dev/setup.sh`.
 
 Stop it with `docker compose -f dev/docker-compose.yml down` (add `-v` to drop the database, which is recreated on the next start).
@@ -24,7 +26,7 @@ dev/check.sh            # every area
 dev/check.sh basics     # one or more areas
 ```
 
-`check.sh` runs `php -l` on `api.php` and every PHP file of the version folder in the `web` container, then the checks in the `checks` container. It exits non-zero if either fails. Each area is `dev/checks/<area>.sh`; the fixtures are reloaded and the config overrides cleared before each one.
+`check.sh` runs `php -l` on `api.php` and every PHP file of the version folder in the `web` container, then the checks in the `checks` container. It exits non-zero if either fails. Each area is `dev/checks/<area>.sh`; the fixtures are reloaded and the config overrides and the module's `smartcars-config.php` cleared before each one.
 
 ## Seed data
 
@@ -58,6 +60,7 @@ expect_json 'length' 1
 - `login USERNAME PASSWORD` prints the session.
 - `sql "QUERY"` prints the rows tab-separated; `reset_fixtures` reloads `seed.sql`.
 - `set_config NAME PHP_VALUE` sets a phpVMS config value (`set_config DISABLE_BIDS_ON_BID true`), applied after phpVMS's own defaults; `clear_config` removes every override.
+- `set_module_config 'PHP_ARRAY_BODY'` writes the module's `smartcars-config.php` (`set_module_config "'freeFlights' => true, 'diversions' => false"`), merged over the sample like a site's own file; `clear_module_config` deletes it, so the sample's values apply again.
 
 ## Release archive
 

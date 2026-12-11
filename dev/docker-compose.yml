@@ -32,7 +32,11 @@ services:
       - "127.0.0.1:${WEB_PORT:-8085}:80"
     volumes:
       - ./.phpvms/site:/var/www/html
-      - ..:/var/www/html/smartcars:ro
+      # The module's files are mounted one by one so its folder stays writable for the smartcars-config.php the checks switch.
+      - ../api.php:/var/www/html/smartcars/api.php:ro
+      - ../.htaccess:/var/www/html/smartcars/.htaccess:ro
+      - ../smartcars-config.sample.php:/var/www/html/smartcars/smartcars-config.sample.php:ro
+      - ../2.0.0:/var/www/html/smartcars/2.0.0:ro
       - ./.phpvms/overrides:/var/www/overrides:ro
 
   checks:
@@ -52,3 +56,4 @@ services:
       - ./checks:/checks:ro
       - ./seed.sql:/seed.sql:ro
       - ./.phpvms/overrides:/overrides
+      - ./.phpvms/site/smartcars:/module-root

@@ -22,7 +22,7 @@ for area in "${areas[@]}"; do
     fi
 done
 
-trap clear_config EXIT
+trap 'clear_config; clear_module_config' EXIT
 
 is_ready=0
 for _ in $(seq 1 60); do
@@ -41,6 +41,7 @@ for area in "${areas[@]}"; do
     echo "== $area"
     reset_fixtures
     clear_config
+    clear_module_config
     source "$CHECKS_DIR/$area.sh"
     finish_check
 done

@@ -1,7 +1,7 @@
 SET FOREIGN_KEY_CHECKS = 0;
 
 DROP TRIGGER IF EXISTS smartcars_check_refuse_bid_delete;
-DROP TABLE IF EXISTS smartCARS3_Schema, smartCARS3_Sessions, smartCARS3_FlightData, smartCARS3_OngoingFlights, smartCARS3_BidAircraft, smartCARS3_LoginAttempts, smartCARS3_FiledFlights, smartCARS3_PirepData;
+DROP TABLE IF EXISTS smartCARS3_Schema, smartCARS3_Sessions, smartCARS3_FlightData, smartCARS3_OngoingFlights, smartCARS3_BidAircraft, smartCARS3_LoginAttempts, smartCARS3_FiledFlights, smartCARS3_PirepData, smartCARS3_Flights, smartCARS3_FlightAnalyses;
 
 DELETE FROM phpvms_acarsdata;
 DELETE FROM phpvms_bids;

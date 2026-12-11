@@ -1,5 +1,6 @@
 MODULE_URL="${MODULE_URL:-http://web/smartcars/api/phpvms5}"
 OVERRIDES_FILE=/overrides/overrides.php
+MODULE_CONFIG_FILE=/module-root/smartcars-config.php
 MYSQL=(mysql --skip-ssl -h db -u phpvms -pphpvms phpvms)
 
 PASS_COUNT=0
@@ -125,4 +126,12 @@ set_config() {
 
 clear_config() {
     rm -f "$OVERRIDES_FILE"
+}
+
+set_module_config() {
+    printf '<?php\nreturn array(%s);\n' "$1" > "$MODULE_CONFIG_FILE"
+}
+
+clear_module_config() {
+    rm -f "$MODULE_CONFIG_FILE"
 }

@@ -1,7 +1,7 @@
 <?php
-// smartCARS 1.0.0 API
-// phpVMS v5 handler
-// Designed to be run on PHP 5
+// smartCARS 2.0.0 API
+// phpVMS 5 handler
+// Requires PHP 7.0 or later
 
 require_once('../core/codon.config.php'); 
 require_once('../core/local.config.php');

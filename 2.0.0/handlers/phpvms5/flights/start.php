@@ -5,15 +5,15 @@ if($_SERVER['REQUEST_METHOD'] !== 'POST')
     exit;
 }
 require_once __DIR__ . '/../assets/bids.php';
+require_once __DIR__ . '/../assets/flights.php';
 
 assertData($_POST, array('bidID'=>'int'));
 requirePilotBid($database, $pilotID, $_POST['bidID']);
 
-$chars = '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
-$trackingID = '';
-for ($i = 0; $i < 12; $i++) {
-    $trackingID .= $chars[random_int(0, strlen($chars) - 1)];
-}
+purgeFlights($database);
+$trackingID = createFlight($database, array('pilotID' => $pilotID, 'bidID' => intval($_POST['bidID']), 'kind' => 'booked'));
+if ($trackingID === false)
+    error(500, 'The flight could not be started');
 
 echo(json_encode(array('trackingID'=>$trackingID)));
 ?>
