@@ -1,23 +1,18 @@
 <?php
-$database->execute('DELETE FROM smartCARS3_Sessions WHERE expiry < ?', array(time()));
+require_once __DIR__ . '/../assets/pilot.php';
+require_once __DIR__ . '/../assets/signin.php';
 
-function getURL() {
-    return sprintf(
-        "%s://%s",
-        isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] != 'off' ? 'https' : 'http',
-        $_SERVER['SERVER_NAME']
-    );
-}
+$database->execute('DELETE FROM smartCARS3_Sessions WHERE expiry < ?', array(time()));
 
 if($_SERVER['REQUEST_METHOD'] !== 'POST')
 {
     error(405, 'POST request method expected, received a ' . $_SERVER['REQUEST_METHOD'] . ' request instead.');
 }
-if($_GET['username'] === null)
+if(!isset($_GET['username']))
 {
     error(400, 'Username is a required parameter (type `string`)');
 }
-if($_POST['password'] === null)
+if(!isset($_POST['password']))
 {
     error(400, 'Password is a required field (type `string`)');
 }
@@ -26,82 +21,39 @@ assertData($_POST, array('password' => 'string'));
 
 if(strpos($_GET['username'], '@'))
 {
-    $result = $database->fetch('SELECT code, pilotid, firstname, lastname, email, rankid, ranklevel, retired, confirmed, password, salt FROM ' . dbPrefix . 'pilots WHERE email=?', array($_GET['username']));
+    $result = $database->fetch('SELECT * FROM ' . dbPrefix . 'pilots WHERE email=?', array($_GET['username']));
 }
 else
 {
-    $result = $database->fetch('SELECT code, pilotid, firstname, lastname, email, rankid, ranklevel, retired, confirmed, password, salt FROM ' . dbPrefix . 'pilots WHERE pilotid=?', array($_GET['username']));
+    $result = $database->fetch('SELECT * FROM ' . dbPrefix . 'pilots WHERE pilotid=?', array($_GET['username']));
 }
-
+if($result === null)
+{
+    error(500, 'The pilot could not be read');
+}
 if($result === array())
 {
     error(401, 'The username or password was not correct');
 }
 $result = $result[0];
 
-if($result['retired'] !== 0 && !fetchRetiredPilots)
+if(isSignInLimited($database, $result['pilotid']))
 {
-    // What do we actually want to do here? It's a valid pilot with no access
+    refuse(429, 'Too many sign-in attempts, try again in a minute', 'too_many_attempts');
 }
-if($result['confirmed'] === 0)
+if(!hash_equals((string)$result['password'], md5($_POST['password'] . $result['salt'])))
 {
-    error(409, 'The pilot has not been confirmed with this airline yet');
-}
-$md5Hash = md5($_POST['password'] . $result['salt']);
-if($md5Hash !== $result['password'])
-{
+    recordFailedSignIn($database, $result['pilotid']);
     error(401, 'The username or password was not correct');
 }
+clearFailedSignIns($database, $result['pilotid']);
+
+$refusal = pilotRefusal($result);
+if($refusal !== null)
+{
+    refuse($refusal[0], $refusal[1], $refusal[2]);
+}
+
 $issuedSession = issueSession($database, $result);
-$jwt = $issuedSession['session'];
-$expiry = $issuedSession['expiry'];
-
-$dbid = intval($result['pilotid']);
-$pilotid = $result['code'];
-$pilotnum = (string)($dbid + intval(pilotOffset));
-while(strlen($pilotnum) < pilotIDLength)
-{
-    $pilotnum = '0' . $pilotnum;
-}
-$pilotid .= $pilotnum;
-
-$rank = $database->fetch('SELECT `rank` as name, rankimage FROM ' . dbPrefix . 'ranks WHERE rankid=?', array($result['rankid']));
-if($rank === array())
-{
-    error(500, 'The rank for this pilot does not exist');
-}
-$rank = $rank[0];
-
-$rankImage = null;
-if(strpos($rank['rankimage'], '/') === 0)
-{
-    if(file_exists(webRoot . $rank['rankimage']))
-    {
-        $rankImage = getURL() . $rank['rankimage'];
-    }
-}
-else if ($rank['rankimage'] !== '') {
-    $rankImage = $rank['rankimage'];
-}
-
-$avatar = null;
-$avatarFile = '/lib/avatars/' . $pilotid . '.png';
-if(file_exists(webRoot . $avatarFile))
-{
-    $avatar = getURL() . $avatarFile;
-}
-
-echo(json_encode(array(
-    'dbID' => $dbid,
-    'pilotID' => $pilotid,
-    'firstName' => $result['firstname'],
-    'lastName' => $result['lastname'],
-    'email' => $result['email'],
-    'rank' => $rank['name'],
-    'rankImage' => $rankImage,
-    'rankLevel' => intval($result['ranklevel']),
-    'avatar' => $avatar,
-    'session' => $jwt,
-    'expiry' => $expiry,
-)));
+echo(json_encode(pilotProfile($database, $result, $issuedSession['session'], $issuedSession['expiry'])));
 ?>
