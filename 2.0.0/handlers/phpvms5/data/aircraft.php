@@ -2,8 +2,9 @@
 require_once __DIR__ . '/../assets/http.php';
 require_once __DIR__ . '/../assets/units.php';
 require_once __DIR__ . '/../assets/config.php';
+require_once __DIR__ . '/../assets/placeholders.php';
 
-$aircrafts = $database->fetch('SELECT id, icao AS code, fullname, registration, maxpax AS maximumPassengers, maxcargo, minrank, ranklevel FROM ' . dbPrefix . 'aircraft WHERE enabled = 1 ORDER BY fullname');
+$aircrafts = $database->fetch('SELECT id, icao AS code, fullname, registration, maxpax AS maximumPassengers, maxcargo, minrank, ranklevel FROM ' . dbPrefix . 'aircraft WHERE enabled = 1 AND registration <> ? ORDER BY fullname', array(FREE_FLIGHT_AIRCRAFT_REGISTRATION));
 if ($aircrafts === null)
     error(500, 'The aircraft could not be read');
 $ranks = $database->fetch('SELECT rankid, `rank` FROM ' . dbPrefix . 'ranks');
