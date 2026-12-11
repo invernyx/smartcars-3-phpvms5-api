@@ -166,3 +166,40 @@ request GET data/aircraft "" "$session"
 expect_status 200
 expect_json '[.[] | select(.registration == "SC-FREE")] | length' 0
 expect_json '[.[] | select((.id | tostring) == "1")] | length' 1
+
+check "flights/free/start answers 503 start_in_progress while the placeholder lock is held"
+set_module_config "'freeFlights' => true"
+session=$(login 1 password)
+sql "DELETE FROM phpvms_aircraft WHERE registration = 'SC-FREE'"
+lock_name="smartcars_$(sql "SELECT LEFT(MD5(DATABASE()), 8)")_free_placeholders"
+"${MYSQL[@]}" -N -B -e "SELECT GET_LOCK('$lock_name', 5); SELECT SLEEP(15);" >/dev/null &
+locker=$!
+sleep 1
+free_start '{"flightNumber":"VMS912","departure":"KJFK"}' "$session"
+expect_status 503
+expect_json '.code' start_in_progress
+wait "$locker"
+
+check "flights/free/start stores cruise only when it is a positive MySQL INT"
+set_module_config "'freeFlights' => true"
+session=$(login 1 password)
+for cruise in 0 -5 3000000000 '"99999999999999999999"' '"35000"'; do
+    free_start "{\"flightNumber\":\"C$RANDOM\",\"departure\":\"KJFK\",\"cruise\":$cruise}" "$session"
+    expect_status 200
+    stored=$(sql "SELECT IFNULL(cruise, 'NULL') FROM smartCARS3_Flights WHERE uuid = '$(printf '%s' "$BODY" | jq -r '.trackingID')'")
+    case "$cruise" in '"35000"') expected=35000 ;; *) expected=NULL ;; esac
+    [ "$stored" = "$expected" ] || fail "cruise $cruise stored $stored, expected $expected"
+done
+
+check "flights/free/start takes the placeholder's aircraftID like a missing one, an empty arrival as XXXX and an empty route as NULL"
+set_module_config "'freeFlights' => true"
+session=$(login 1 password)
+set_config RESTRICT_AIRCRAFT_RANKS true
+free_start '{"flightNumber":"VMS913","departure":"KJFK"}' "$session"
+expect_status 200
+placeholder_id=$(sql "SELECT id FROM phpvms_aircraft WHERE registration = 'SC-FREE'")
+sql "UPDATE phpvms_aircraft SET ranklevel = 99 WHERE registration = 'SC-FREE'"
+free_start "{\"flightNumber\":\"VMS914\",\"departure\":\"KJFK\",\"arrival\":\"\",\"aircraftID\":$placeholder_id,\"route\":[]}" "$session"
+expect_status 200
+row=$(sql "SELECT arricao, aircraftID, route IS NULL FROM smartCARS3_Flights WHERE uuid = '$(printf '%s' "$BODY" | jq -r '.trackingID')'")
+[ "$row" = "$(printf 'XXXX\t%s\t1' "$placeholder_id")" ] || fail "unexpected flight row: $row"

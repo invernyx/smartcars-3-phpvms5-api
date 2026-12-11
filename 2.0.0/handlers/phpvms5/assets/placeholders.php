@@ -49,14 +49,18 @@ function hasFreeFlightAirport(Database $database)
 }
 
 // Takes its own lock when a row is missing, so it is called outside any other module lock.
-function ensureFreeFlightPlaceholders(Database $database)
+function ensureFreeFlightPlaceholders(Database $database, &$isBusy = null)
 {
+    $isBusy = false;
     $aircraftId = freeFlightAircraftId($database);
     if ($aircraftId !== null && hasFreeFlightAirport($database))
         return array('airport' => FREE_FLIGHT_AIRPORT, 'aircraftID' => $aircraftId);
 
-    if (lockFreeFlights($database, 'free_placeholders') !== true)
+    $lock = lockFreeFlights($database, 'free_placeholders');
+    if ($lock !== true) {
+        $isBusy = $lock === false;
         return false;
+    }
     $isAirportReady = hasFreeFlightAirport($database) || runModuleStatement(
         $database,
         'INSERT IGNORE INTO ' . dbPrefix . 'airports (icao, name, country, lat, lng, hub, fuelprice, chartlink) VALUES (?, ?, ?, 0, 0, 0, 0, ?)',

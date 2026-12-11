@@ -15,7 +15,7 @@ function freeStartInteger($value)
 {
     if (is_int($value))
         return $value;
-    return is_string($value) && preg_match('/\A-?\d{1,9}\z/', $value) === 1 ? intval($value) : null;
+    return is_string($value) && preg_match('/\A-?\d+\z/', $value) === 1 ? intval($value) : null;
 }
 
 function isWaypointList($value)
@@ -31,7 +31,9 @@ function isWaypointList($value)
 
 if (!freeFlightsEnabled())
     refuse(422, 'Free flights are disabled for this VA', 'free_flights_disabled');
-$placeholders = ensureFreeFlightPlaceholders($database);
+$placeholders = ensureFreeFlightPlaceholders($database, $isPlaceholderLockBusy);
+if ($placeholders === false && $isPlaceholderLockBusy)
+    refuse(503, 'Another free flight start is still running', 'start_in_progress');
 if ($placeholders === false)
     error(500, 'The free flight could not be started');
 
@@ -56,6 +58,8 @@ $cruiseInput = isset($input['cruise']) ? $input['cruise'] : null;
 $cruise = $cruiseInput === null ? null : freeStartInteger($cruiseInput);
 if ($cruiseInput !== null && $cruise === null)
     refuse(422, 'cruise must be an integer', 'invalid_request');
+if ($cruise !== null && ($cruise <= 0 || $cruise > MYSQL_INT_MAX))
+    $cruise = null;
 
 $departure = freeFlightAirport($database, $departureInput);
 if ($departure === null)
