@@ -9,8 +9,11 @@ define('TOTAL_FLIGHTS_HEADER', 'X-SmartCARS-Total-Flights');
 define('TOTAL_ROUTES_HEADER', 'X-SmartCARS-Total-Routes');
 define('NEXT_CURSOR_HEADER', 'X-SmartCARS-Next-Cursor');
 define('INVALID_CURSOR_MESSAGE', 'Invalid cursor');
-define('AIRPORT_CODE_PATTERN', '/^[A-Za-z0-9]{1,5}$/');
-define('PER_ARRIVAL_CANDIDATE_BATCH', 500);
+// phpVMS 5 schedule airports are free text (varchar(4), empty allowed); printable ASCII keeps out what a utf8 connection cannot compare with the latin1 columns.
+define('CURSOR_AIRPORT_PATTERN', '/^[\x20-\x7E]{0,5}$/');
+define('AIRPORT_CODE_PATTERN', '/^[\x20-\x7E]{1,5}$/');
+// Each batch re-sorts the filtered schedules, so batches are large enough that a typical timetable is one or two reads.
+define('PER_ARRIVAL_CANDIDATE_BATCH', 2000);
 
 function newScheduleFilter()
 {
@@ -87,7 +90,6 @@ function isAirportCode($value)
 
 function knownAirports(Database $database, array $icaos)
 {
-    // The connection is utf8 and the columns latin1: a character MySQL cannot convert fails the whole query.
     $icaos = array_values(array_unique(array_filter($icaos, 'isAirportCode')));
     if ($icaos === array())
         return array();
@@ -176,8 +178,8 @@ function decodeSearchCursor($raw)
     if (
         !is_array($cursor)
         || !isset($cursor['k']) || !is_int($cursor['k'])
-        || !isset($cursor['d']) || !isAirportCode($cursor['d'])
-        || !isset($cursor['a']) || !isAirportCode($cursor['a'])
+        || !isset($cursor['d']) || !is_string($cursor['d']) || preg_match(CURSOR_AIRPORT_PATTERN, $cursor['d']) !== 1
+        || !isset($cursor['a']) || !is_string($cursor['a']) || preg_match(CURSOR_AIRPORT_PATTERN, $cursor['a']) !== 1
         || !isset($cursor['i']) || !is_string($cursor['i']) || preg_match('/^\d+$/', $cursor['i']) !== 1
     )
         return false;

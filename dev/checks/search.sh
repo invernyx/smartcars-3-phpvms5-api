@@ -268,14 +268,31 @@ expect_json '.[] | select(.id == 4) | .flightTime' 1.33
 
 check "perArrivalLimit reads candidates past the first batch"
 sql "INSERT INTO phpvms_schedules (id, code, flightnum, depicao, arricao, route, route_details, aircraft, flightlevel, distance, deptime, arrtime, flighttime, daysofweek, price, flighttype, notes, enabled)
-    SELECT 1000 + n, 'VMS', CONCAT('9', n), 'KJFK', 'KBOS', '', '', '1', '24000', 163, '08:00', '09:15', 1.15, '0123456', 150, 'P', '', 1
-    FROM (SELECT a.d * 100 + b.d * 10 + c.d AS n FROM
+    SELECT 10000 + n, 'VMS', CONCAT('9', n), 'KJFK', 'KBOS', '', '', '1', '24000', 163, '08:00', '09:15', 1.15, '0123456', 150, 'P', '', 1
+    FROM (SELECT e.d * 1000 + a.d * 100 + b.d * 10 + c.d AS n FROM
         (SELECT 0 d UNION SELECT 1 UNION SELECT 2 UNION SELECT 3 UNION SELECT 4 UNION SELECT 5 UNION SELECT 6 UNION SELECT 7 UNION SELECT 8 UNION SELECT 9) a,
         (SELECT 0 d UNION SELECT 1 UNION SELECT 2 UNION SELECT 3 UNION SELECT 4 UNION SELECT 5 UNION SELECT 6 UNION SELECT 7 UNION SELECT 8 UNION SELECT 9) b,
-        (SELECT 0 d UNION SELECT 1 UNION SELECT 2 UNION SELECT 3 UNION SELECT 4 UNION SELECT 5 UNION SELECT 6 UNION SELECT 7 UNION SELECT 8 UNION SELECT 9) c) digits"
+        (SELECT 0 d UNION SELECT 1 UNION SELECT 2 UNION SELECT 3 UNION SELECT 4 UNION SELECT 5 UNION SELECT 6 UNION SELECT 7 UNION SELECT 8 UNION SELECT 9) c,
+        (SELECT 0 d UNION SELECT 1 UNION SELECT 2) e) digits WHERE n < 2500"
 request POST flights/search/arrivals '{"departureAirports":["KJFK","KBOS"],"perArrivalLimit":1}' "$pilot1"
 expect_status 200
 expect_ids 5,2,1,6
 request POST flights/search/arrivals '{"departureAirports":["KJFK"],"arrivalAirports":["KBOS"],"perArrivalLimit":1000}' "$pilot1"
 expect_json length 250
-sql 'DELETE FROM phpvms_schedules WHERE id >= 1000'
+sql 'DELETE FROM phpvms_schedules WHERE id >= 10000'
+
+check "paging continues across a schedule whose airport code holds a dash"
+sql "INSERT INTO phpvms_airports (id, icao, name, country, lat, lng, hub, fuelprice, chartlink) VALUES (6, 'X-01', 'Dash Field', 'USA', 41.0, -73.0, 0, 0, '')"
+sql "INSERT INTO phpvms_schedules (id, code, flightnum, depicao, arricao, route, route_details, aircraft, flightlevel, distance, deptime, arrtime, flighttime, daysofweek, price, flighttype, notes, enabled) VALUES
+    (18, 'VMS', '180', 'X-01', 'KBOS', '', '', '1', '10000', 90, '08:00', '09:00', 1.00, '0123456', 100, 'P', '', 1),
+    (19, 'VMS', '190', 'X-01', 'KBOS', '', '', '1', '10000', 90, '10:00', '11:00', 1.00, '0123456', 100, 'P', '', 1)"
+request GET 'flights/search?departureAirport=X-01&limit=1' "" "$pilot1"
+expect_status 200
+expect_ids 18
+expect_header X-SmartCARS-Total-Flights 2
+cursor=$(response_header X-SmartCARS-Next-Cursor)
+request GET "flights/search?departureAirport=X-01&limit=1&cursor=$cursor" "" "$pilot1"
+expect_status 200
+expect_ids 19
+sql 'DELETE FROM phpvms_schedules WHERE id IN (18, 19)'
+sql 'DELETE FROM phpvms_airports WHERE id = 6'
