@@ -304,7 +304,7 @@
                         }
                     },
                     "500": {
-                        "description": "500 - phpVMS did not store the bid (`booking_failed`)",
+                        "description": "500 - phpVMS did not store the bid, or the chosen aircraft could not be stored and the bid was removed (`booking_failed`)",
                         "content": {
                             "application/json": {
                                 "schema": {

@@ -24,12 +24,17 @@ if($schedule === array())
 if($aircraftID !== null)
     requireEnabledAircraft($database, $aircraftID, 400);
 
-$bidid = addBidLikeWebsite($database, $pilotID, intval($schedule[0]['id']));
+$scheduleID = intval($schedule[0]['id']);
+$bidid = addBidLikeWebsite($database, $pilotID, $scheduleID);
 if(is_array($bidid))
     refuse($bidid[0], $bidid[1], $bidid[2]);
 
-if($aircraftID !== null)
-    $database->execute('INSERT INTO smartCARS3_BidAircraft (bidID, aircraftID) VALUES (?, ?)', array($bidid, $aircraftID));
+// A bid id handed out again after a MySQL restart may still have an aircraft row from an earlier bid.
+if($aircraftID !== null && !runModuleStatement($database, 'REPLACE INTO smartCARS3_BidAircraft (bidID, aircraftID) VALUES (?, ?)', array($bidid, $aircraftID)))
+{
+    removeBidLikeWebsite($database, $pilotID, $bidid, $scheduleID);
+    refuse(500, 'The booking could not be saved', 'booking_failed');
+}
 
 echo(json_encode(array('bidID'=>$bidid)));
 ?>

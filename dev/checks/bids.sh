@@ -179,3 +179,39 @@ fi
 if [ "$(sql 'SELECT bidid FROM phpvms_schedules WHERE id = 2')" != 0 ]; then
     fail "phpvms_schedules.bidid of schedule 2 is not 0"
 fi
+
+check "charter files a disabled airline's code under the VA's first enabled airline"
+sql "INSERT INTO phpvms_airlines (id, code, name, enabled) VALUES (2, 'DIS', 'Disabled Airlines', 0)"
+request POST flights/charter "$(charter_body DIS789 KJFK 1)" "$pilot7"
+expect_status 200
+charter_bid=$(printf '%s' "$BODY" | jq -r '.bidID')
+if [ "$(sql "SELECT CONCAT(s.code, ':', s.flightnum) FROM phpvms_bids b JOIN phpvms_schedules s ON s.id = b.routeid WHERE b.bidid = '$charter_bid'")" != "VMS:789" ]; then
+    fail "the charter schedule is not VMS 789"
+fi
+
+check "book replaces an older aircraft row left for a bid id handed out again"
+sql "DELETE FROM phpvms_bids"
+sql "UPDATE phpvms_schedules SET bidid = 0"
+next_bid=$(sql "SELECT AUTO_INCREMENT FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'phpvms_bids'")
+sql "REPLACE INTO smartCARS3_BidAircraft (bidID, aircraftID) VALUES ($next_bid, 2)"
+request POST flights/book '{"flightID":"2","aircraftID":1}' "$pilot1"
+expect_status 200
+expect_json .bidID "$next_bid"
+if [ "$(sql "SELECT aircraftID FROM smartCARS3_BidAircraft WHERE bidID = $next_bid")" != 1 ]; then
+    fail "the bid's aircraft is not 1"
+fi
+
+check "book removes the bid and answers booking_failed when the aircraft cannot be stored"
+sql "DELETE FROM phpvms_bids"
+sql "UPDATE phpvms_schedules SET bidid = 0"
+sql "DROP TABLE smartCARS3_BidAircraft"
+request POST flights/book '{"flightID":"1","aircraftID":1}' "$pilot1"
+expect_status 500
+expect_json .code booking_failed
+if [ "$(sql 'SELECT COUNT(*) FROM phpvms_bids')" != 0 ]; then
+    fail "the booking was kept"
+fi
+if [ "$(sql 'SELECT bidid FROM phpvms_schedules WHERE id = 1')" != 0 ]; then
+    fail "schedule 1 is still marked as booked"
+fi
+sql "DROP TABLE smartCARS3_Schema"

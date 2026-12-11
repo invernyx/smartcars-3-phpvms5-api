@@ -63,3 +63,13 @@ function addBidLikeWebsite(Database $database, $pilotId, $scheduleId)
     }
     return intval($added[0]['bidid']);
 }
+
+function removeBidLikeWebsite(Database $database, $pilotId, $bidId, $routeId)
+{
+    // removeBid finds the bid through a join on the schedule's aircraft and raises a notice when that row is gone.
+    if (SchedulesData::getBid($bidId))
+        SchedulesData::removeBid($bidId);
+    else
+        $database->execute('DELETE FROM ' . dbPrefix . 'bids WHERE bidid = ? AND pilotid = ?', array($bidId, $pilotId));
+    $database->execute('UPDATE ' . dbPrefix . 'schedules SET bidid = 0 WHERE id = ? AND bidid = ?', array($routeId, $bidId));
+}

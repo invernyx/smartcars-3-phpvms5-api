@@ -50,7 +50,7 @@ $airline = array();
 if(preg_match('/^[A-Za-z]{3}/', $number) && strlen($number) > 3)
 {
     $flightNumber = substr($number, 3);
-    $airline = fetchBidRows($database, 'SELECT code FROM ' . dbPrefix . 'airlines WHERE code = ?', array(substr($number, 0, 3)));
+    $airline = fetchBidRows($database, 'SELECT code FROM ' . dbPrefix . 'airlines WHERE code = ? AND enabled = 1', array(substr($number, 0, 3)));
 }
 if($airline === array())
     $airline = fetchBidRows($database, 'SELECT code FROM ' . dbPrefix . 'airlines WHERE enabled = 1 ORDER BY id ASC LIMIT 1', array());
