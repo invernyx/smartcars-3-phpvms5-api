@@ -1,6 +1,6 @@
 SET FOREIGN_KEY_CHECKS = 0;
 
-DROP TABLE IF EXISTS smartCARS3_Sessions, smartCARS3_FlightData, smartCARS3_OngoingFlights, smartCARS3_BidAircraft;
+DROP TABLE IF EXISTS smartCARS3_Schema, smartCARS3_Sessions, smartCARS3_FlightData, smartCARS3_OngoingFlights, smartCARS3_BidAircraft, smartCARS3_LoginAttempts, smartCARS3_FiledFlights;
 
 DELETE FROM phpvms_acarsdata;
 DELETE FROM phpvms_bids;

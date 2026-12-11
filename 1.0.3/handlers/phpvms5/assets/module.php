@@ -1,0 +1,160 @@
+<?php
+// ---------------------------------------------------------------------------
+// Schema
+// ---------------------------------------------------------------------------
+
+define('MODULE_SCHEMA_VERSION', 2);
+
+function moduleColumnExists(Database $database, $table, $column)
+{
+    $columns = $database->fetch('SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?', array($table, $column));
+    return $columns !== null && $columns !== array();
+}
+
+function addModuleColumn(Database $database, $table, $column, $definition)
+{
+    if (moduleColumnExists($database, $table, $column))
+        return true;
+    $database->execute('ALTER TABLE ' . $table . ' ADD COLUMN ' . $column . ' ' . $definition);
+    // Checked again instead of trusting the ALTER: a request migrating at the same time may have added it first.
+    return moduleColumnExists($database, $table, $column);
+}
+
+function moduleSchemaVersion(Database $database)
+{
+    // Database::fetch prepares outside its try, so a missing table throws instead of answering null.
+    try {
+        $schema = $database->fetch('SELECT MAX(version) AS version FROM smartCARS3_Schema');
+    } catch (Exception $e) {
+        return 0;
+    }
+    if ($schema === null || $schema === array())
+        return 0;
+    return intval($schema[0]['version']);
+}
+
+function migrateModuleSchema(Database $database)
+{
+    $tables = array(
+        'smartCARS3_Schema' => 'version INT NOT NULL',
+        'smartCARS3_Sessions' => 'pilotID int(11) NOT NULL, sessionID varchar(256) NOT NULL, expiry int(11) NOT NULL, isHashed TINYINT NOT NULL DEFAULT 0, saltFingerprint CHAR(64) NULL, PRIMARY KEY(pilotID, sessionID)',
+        'smartCARS3_OngoingFlights' => 'timestamp TIMESTAMP DEFAULT NOW() NOT NULL, pilotID INT(11) NOT NULL, bidID INT(11) NOT NULL, heading FLOAT NOT NULL, latitude FLOAT NOT NULL, longitude FLOAT NOT NULL, PRIMARY KEY (timestamp, pilotID, bidID)',
+        'smartCARS3_FlightData' => 'pilotID int(11) NOT NULL, pirepID int(11) NOT NULL, locations blob NOT NULL, log blob NOT NULL, PRIMARY KEY (pilotID, pirepID)',
+        'smartCARS3_BidAircraft' => 'bidID int(11) NOT NULL, aircraftID int(11) NOT NULL, PRIMARY KEY(bidID)',
+        'smartCARS3_LoginAttempts' => 'pilotID INT PRIMARY KEY, windowStart INT NOT NULL, failures INT NOT NULL',
+        'smartCARS3_FiledFlights' => 'pilotID INT NOT NULL, bidID INT NOT NULL, pirepID INT NOT NULL, filedAt INT NOT NULL, PRIMARY KEY (pilotID, bidID)',
+    );
+    foreach ($tables as $table => $definition) {
+        if ($database->createTable($table, $definition) !== true)
+            return false;
+    }
+
+    if (!addModuleColumn($database, 'smartCARS3_Sessions', 'isHashed', 'TINYINT NOT NULL DEFAULT 0'))
+        return false;
+    if (!addModuleColumn($database, 'smartCARS3_Sessions', 'saltFingerprint', 'CHAR(64) NULL'))
+        return false;
+
+    if ($database->execute('DELETE FROM smartCARS3_Schema') !== true)
+        return false;
+    return $database->execute('INSERT INTO smartCARS3_Schema (version) VALUES (?)', array(MODULE_SCHEMA_VERSION)) === true;
+}
+
+function ensureModuleSchema(Database $database)
+{
+    if (moduleSchemaVersion($database) >= MODULE_SCHEMA_VERSION)
+        return true;
+    try {
+        return migrateModuleSchema($database);
+    } catch (Exception $e) {
+        return false;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Sessions
+// ---------------------------------------------------------------------------
+
+define('SESSION_LIFETIME_SECONDS', 604800);
+
+function base64UrlEncode($bytes)
+{
+    return str_replace(array('+', '/', '='), array('-', '_', ''), base64_encode($bytes));
+}
+
+function saltFingerprint(array $pilot)
+{
+    return hash('sha256', 'smartcars-session|' . $pilot['password'] . '|' . $pilot['salt']);
+}
+
+function issueSession(Database $database, array $pilot)
+{
+    $expiry = time() + SESSION_LIFETIME_SECONDS;
+    $token = base64UrlEncode(json_encode(array('typ' => 'JWT', 'alg' => 'HS256')))
+        . '.' . base64UrlEncode(json_encode(array('sub' => intval($pilot['pilotid']), 'exp' => $expiry)))
+        . '.' . base64UrlEncode(random_bytes(32));
+    $isStored = $database->insert('smartCARS3_Sessions', array(
+        'pilotID' => intval($pilot['pilotid']),
+        'sessionID' => hash('sha256', $token),
+        'expiry' => $expiry,
+        'isHashed' => 1,
+        'saltFingerprint' => saltFingerprint($pilot),
+    ));
+    if ($isStored !== true)
+        error(500, 'The session could not be stored');
+    return array('session' => $token, 'expiry' => $expiry);
+}
+
+function findSessionPilot(Database $database, $token)
+{
+    if (!is_string($token) || $token === '')
+        return null;
+    try {
+        return sessionPilot($database, $token);
+    } catch (Exception $e) {
+        return null;
+    }
+}
+
+function sessionPilot(Database $database, $token)
+{
+    $tokenHash = hash('sha256', $token);
+    $sessions = $database->fetch(
+        'SELECT pilotID, sessionID, isHashed, saltFingerprint FROM smartCARS3_Sessions WHERE expiry >= ? AND ((isHashed = 1 AND sessionID = ?) OR (isHashed = 0 AND sessionID = ?))',
+        array(time(), $tokenHash, $token)
+    );
+    if ($sessions === null)
+        return null;
+    foreach ($sessions as $session) {
+        $isHashed = intval($session['isHashed']) === 1;
+        // The column's collation ignores case, so the exact match is made here.
+        if (!hash_equals($isHashed ? $tokenHash : $token, (string) $session['sessionID']))
+            continue;
+        $pilots = $database->fetch('SELECT * FROM ' . dbPrefix . 'pilots WHERE pilotid = ?', array($session['pilotID']));
+        if ($pilots === null || $pilots === array())
+            continue;
+        $pilot = $pilots[0];
+        if ($isHashed && !hash_equals(saltFingerprint($pilot), (string) $session['saltFingerprint']))
+            continue;
+        return $pilot;
+    }
+    return null;
+}
+
+// ---------------------------------------------------------------------------
+// Pilot state
+// ---------------------------------------------------------------------------
+
+function pilotRefusal(array $pilot)
+{
+    $confirmed = intval($pilot['confirmed']);
+    if ($confirmed === 0)
+        return array(409, 'This pilot account is waiting for approval', 'pilot_pending');
+    if ($confirmed === 2)
+        return array(403, 'This pilot account was rejected', 'pilot_rejected');
+
+    $statusTypes = Config::Get('PILOT_STATUS_TYPES');
+    $retired = intval($pilot['retired']);
+    if (!is_array($statusTypes) || !isset($statusTypes[$retired]) || empty($statusTypes[$retired]['canlogin']))
+        return array(403, 'This pilot account is suspended', 'pilot_suspended');
+    return null;
+}

@@ -36,7 +36,7 @@ fail() {
 
 request() {
     local method="$1" path="$2" body="${3:-}" session="${4:-}"
-    local args=(-s -o /tmp/check-body -w '%{http_code}' -X "$method")
+    local args=(-s --path-as-is -o /tmp/check-body -w '%{http_code}' -X "$method")
     if [ -n "$body" ]; then
         args+=(-H 'Content-Type: application/json' --data "$body")
     fi

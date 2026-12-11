@@ -45,6 +45,13 @@ function error($httpCode, $message, $exit = true)
         exit;
 }
 
+function refuse($status, $message, $code)
+{
+    http_response_code($status);
+    echo (json_encode(array('message' => $message, 'code' => $code)));
+    exit;
+}
+
 function assertData($source, $data)
 {
     $invalidData = array();
@@ -154,65 +161,68 @@ function assertData($source, $data)
 
 if (count($requestURL) > 0) {
     $defaultVersion = '1.0.3';
+    $handler = $requestURL[0];
+    if (!preg_match('/^[a-z0-9_]+$/', $handler) || !file_exists($defaultVersion . '/handlers/' . $handler . '/environment.php')) {
+        error(404, 'The handler provided could not be found');
+    }
     $apiVersion = $defaultVersion;
-    if (isset($_GET['v']) && $_GET['v'] !== null) {
+    if (isset($_GET['v']) && is_string($_GET['v']) && preg_match('/^\d+\.\d+\.\d+$/', $_GET['v']) && file_exists($_GET['v'] . '/handlers/' . $handler . '/environment.php')) {
         $apiVersion = $_GET['v'];
     }
-    if (!file_exists($apiVersion . '/handlers/' . $requestURL[0] . '/environment.php')) {
-        $apiVersion = $defaultVersion;
-    }
-    require_once($apiVersion . '/handlers/' . $requestURL[0] . '/environment.php');
+    $handlerFolder = $apiVersion . '/handlers/' . $handler;
+    require_once($handlerFolder . '/environment.php');
 
     if (count($requestURL) === 1) {
-        echo (json_encode(array('apiVersion' => $apiVersion, 'handler' => $requestURL[0])));
+        echo (json_encode(array('apiVersion' => $apiVersion, 'handler' => $handler)));
         exit;
     }
 
-    require_once($apiVersion . '/handlers/' . $requestURL[0] . '/assets/database.php'); // Database import
+    $routes = array(
+        'pilot/login', 'pilot/resume', 'pilot/verify', 'pilot/statistics',
+        'flights/book', 'flights/bookings', 'flights/cancel', 'flights/charter', 'flights/complete',
+        'flights/rebook', 'flights/search', 'flights/start', 'flights/unbook', 'flights/update',
+        'pireps/details', 'pireps/latest', 'pireps/search',
+        'data/aircraft', 'data/airports', 'data/news',
+    );
+    $openRoutes = array('pilot/login', 'pilot/resume', 'pilot/verify');
+    $route = strtolower(implode('/', array_slice($requestURL, 1)));
+    if (!in_array($route, $routes, true)) {
+        error(404, 'The handler provided could not be found');
+    }
+
+    require_once($handlerFolder . '/assets/database.php');
+    require_once($handlerFolder . '/assets/module.php');
     try {
         // I really don't like how these are constants and not variables
         $database = new Database(dbName, dbHost, dbUsername, dbPassword);
     } catch (Exception $e) {
         error(500, 'Database credentials could not be loaded');
     }
+    if (!ensureModuleSchema($database)) {
+        error(500, 'The smartCARS tables could not be created or updated');
+    }
 
     if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-        try {
-            $json = json_decode(file_get_contents('php://input'), true);
-            if ($json !== null)
-                $_POST = $json;
-        } catch (Exception $e) {
-        }
+        $json = json_decode(file_get_contents('php://input'), true);
+        if ($json !== null)
+            $_POST = $json;
     }
 
-    $authenticate = true;
-    if (strtolower($requestURL[1]) === 'pilot') {
-        if (strtolower($requestURL[2]) === 'login' || strtolower($requestURL[2] === 'resume' || strtolower($requestURL[2]) === 'verify')) {
-            $authenticate = false;
+    if (!in_array($route, $openRoutes, true)) {
+        $sessionID = '';
+        if (isset($_SERVER['HTTP_AUTHORIZATION']) && stripos($_SERVER['HTTP_AUTHORIZATION'], 'Bearer ') === 0) {
+            $sessionID = trim(substr($_SERVER['HTTP_AUTHORIZATION'], 7));
         }
-    }
-    if ($authenticate) {
-        $sessionID = explode('Bearer ', $_SERVER['HTTP_AUTHORIZATION']);
-        $sessionID = $sessionID[1];
-
-        $jwt = explode('.', $sessionID);
-        $payload = json_decode(base64_decode(str_replace('_', '/', str_replace('-', '+', $jwt[1]))), true);
-        $pilotID = $payload['sub'];
-        $sessions = $database->fetch('SELECT sessionID FROM smartCARS3_Sessions WHERE pilotID=? AND sessionID=?', array($pilotID, $sessionID));
-        if ($sessions === array()) {
+        $pilot = findSessionPilot($database, $sessionID);
+        if ($pilot === null) {
             error(401, 'The session provided is not valid');
-            exit;
         }
+        $refusal = pilotRefusal($pilot);
+        if ($refusal !== null) {
+            refuse($refusal[0], $refusal[1], $refusal[2]);
+        }
+        $pilotID = intval($pilot['pilotid']);
     }
 
-    $requiredFile = '';
-    foreach ($requestURL as $fileLocation) {
-        if ($requiredFile !== '')
-            $requiredFile .= '/';
-        $requiredFile .= $fileLocation;
-    }
-    if (file_exists($apiVersion . '/handlers/' . $requiredFile . '.php'))
-        require_once($apiVersion . '/handlers/' . $requiredFile . '.php');
-    else
-        error(404, 'The handler provided could not be found');
+    require_once($handlerFolder . '/' . $route . '.php');
 }

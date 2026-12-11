@@ -1,0 +1,201 @@
+base64url() {
+    printf '%s' "$1" | base64 | tr -d '=\n' | tr '+/' '-_'
+}
+
+drop_module_tables() {
+    local tables
+    tables=$(sql "SELECT GROUP_CONCAT(TABLE_NAME) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME LIKE 'smartCARS3\\_%'")
+    if [ -n "$tables" ] && [ "$tables" != NULL ]; then
+        sql "DROP TABLE $tables"
+    fi
+}
+
+site_request() {
+    MODULE_URL="${MODULE_URL%/api/*}" request "$@"
+}
+
+RAW_HEADER=$(base64url '{"typ":"JWT","alg":"HS256"}')
+
+check "a forged token on a fresh install is refused and the module tables are created"
+drop_module_tables
+request GET pilot/statistics "" "x.$(base64url '{"sub":1,"exp":9999999999}').y"
+expect_status 401
+expect_json .message 'The session provided is not valid'
+if [ "$(sql "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'smartCARS3_Sessions'")" != 1 ]; then
+    fail "smartCARS3_Sessions does not exist after the first request"
+fi
+
+check "every module table exists after the first request, at schema version 2"
+for table in Schema Sessions OngoingFlights FlightData BidAircraft LoginAttempts FiledFlights; do
+    if [ "$(sql "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'smartCARS3_$table'")" != 1 ]; then
+        fail "smartCARS3_$table does not exist"
+    fi
+done
+if [ "$(sql 'SELECT version FROM smartCARS3_Schema' 2>/dev/null)" != 2 ]; then
+    fail "smartCARS3_Schema does not hold version 2"
+fi
+
+check "a 1.0.2 sessions table gains the new columns and keeps its rows"
+drop_module_tables
+sql "CREATE TABLE smartCARS3_Sessions (pilotID int(11) NOT NULL, sessionID varchar(256) NOT NULL, expiry int(11) NOT NULL, PRIMARY KEY(pilotID, sessionID))"
+upgraded_session="$RAW_HEADER.$(base64url '{"sub":1,"exp":9999999990}').upgraded"
+sql "INSERT INTO smartCARS3_Sessions (pilotID, sessionID, expiry) VALUES (1, '$upgraded_session', 9999999990)"
+request GET pilot/statistics "" "$upgraded_session"
+expect_status 200
+expect_json .pirepsFiled 1
+if [ "$(sql "SELECT CONCAT(isHashed, ':', IFNULL(saltFingerprint, 'null')) FROM smartCARS3_Sessions WHERE sessionID = '$upgraded_session'" 2>/dev/null)" != "0:null" ]; then
+    fail "the 1.0.2 row was not kept with isHashed 0 and no fingerprint"
+fi
+
+check "a request without an Authorization header is refused"
+request GET pilot/statistics
+expect_status 401
+expect_json .message 'The session provided is not valid'
+
+check "a Bearer header with no token is refused"
+STATUS=$(curl -s -o /tmp/check-body -w '%{http_code}' -H 'Authorization: Bearer ' "$MODULE_URL/pilot/statistics")
+BODY=$(cat /tmp/check-body)
+expect_status 401
+expect_json .message 'The session provided is not valid'
+
+check "a two-part token is refused"
+request GET pilot/statistics "" "x.$(base64url '{"sub":1,"exp":9999999999}')"
+expect_status 401
+expect_json .message 'The session provided is not valid'
+
+check "a session from pilot/login works and is stored hashed"
+session=$(login 1 password)
+request GET pilot/statistics "" "$session"
+expect_status 200
+expect_json .pirepsFiled 1
+stored=$(sql "SELECT CONCAT(isHashed, ':', sessionID) FROM smartCARS3_Sessions WHERE pilotID = 1 AND isHashed = 1" 2>/dev/null)
+stored_id="${stored#1:}"
+if [ "$stored" = "$stored_id" ] || [ "${#stored_id}" != 64 ]; then
+    fail "expected one hashed row with a 64-char sessionID, got: $stored"
+fi
+if [ "$stored_id" = "$session" ]; then
+    fail "the stored sessionID is the token itself"
+fi
+if [ "$(sql "SELECT COUNT(*) FROM smartCARS3_Sessions WHERE sessionID = '$session'")" != 0 ]; then
+    fail "the token is stored in clear"
+fi
+
+check "the stored hash of a session is not accepted as a token"
+request GET pilot/statistics "" "$stored_id"
+expect_status 401
+
+check "pilot/verify and pilot/resume accept a hashed session, and resume issues a hashed one"
+request POST pilot/verify "$(jq -nc --arg session "$session" '{session: $session}')"
+expect_status 200
+expect_json .dbID 1
+request POST pilot/resume "$(jq -nc --arg session "$session" '{session: $session}')"
+expect_status 200
+expect_json .dbID 1
+resumed=$(printf '%s' "$BODY" | jq -r '.session')
+request GET pilot/statistics "" "$resumed"
+expect_status 200
+if [ "$(sql "SELECT COUNT(*) FROM smartCARS3_Sessions WHERE sessionID = '$resumed'")" != 0 ]; then
+    fail "the resumed token is stored in clear"
+fi
+
+check "a raw 1.0.2 session row works until it expires"
+raw_session="$RAW_HEADER.$(base64url '{"sub":7,"exp":9999999999}').rawsignature"
+sql "INSERT INTO smartCARS3_Sessions (pilotID, sessionID, expiry) VALUES (7, '$raw_session', 9999999999)"
+request GET pilot/statistics "" "$raw_session"
+expect_status 200
+expect_json .pirepsFiled 0
+request POST pilot/verify "$(jq -nc --arg session "$raw_session" '{session: $session}')"
+expect_status 200
+expect_json .dbID 7
+sql "UPDATE smartCARS3_Sessions SET expiry = 1 WHERE sessionID = '$raw_session'"
+request GET pilot/statistics "" "$raw_session"
+expect_status 401
+
+check "the pilot comes from the session row, not from the token payload"
+forged_session="$RAW_HEADER.$(base64url '{"sub":1,"exp":9999999999}').forged"
+sql "INSERT INTO smartCARS3_Sessions (pilotID, sessionID, expiry) VALUES (7, '$forged_session', 9999999999)"
+request GET pilot/statistics "" "$forged_session"
+expect_status 200
+expect_json .pirepsFiled 0
+
+check "a suspended pilot's session is refused, a pilot on leave keeps it"
+sql "UPDATE phpvms_pilots SET retired = 2 WHERE pilotid = 1"
+request GET pilot/statistics "" "$session"
+expect_status 403
+expect_json .code pilot_suspended
+expect_json .message 'This pilot account is suspended'
+sql "UPDATE phpvms_pilots SET retired = 3 WHERE pilotid = 1"
+request GET pilot/statistics "" "$session"
+expect_status 200
+sql "UPDATE phpvms_pilots SET retired = 9 WHERE pilotid = 1"
+request GET pilot/statistics "" "$session"
+expect_status 403
+expect_json .code pilot_suspended
+sql "UPDATE phpvms_pilots SET retired = 0 WHERE pilotid = 1"
+
+check "a pending or rejected pilot's session is refused"
+sql "UPDATE phpvms_pilots SET confirmed = 0 WHERE pilotid = 1"
+request GET pilot/statistics "" "$session"
+expect_status 409
+expect_json .code pilot_pending
+sql "UPDATE phpvms_pilots SET confirmed = 2 WHERE pilotid = 1"
+request GET pilot/statistics "" "$session"
+expect_status 403
+expect_json .code pilot_rejected
+sql "UPDATE phpvms_pilots SET confirmed = 1 WHERE pilotid = 1"
+request GET pilot/statistics "" "$session"
+expect_status 200
+
+check "a hashed session ends when the pilot's salt changes"
+sql "UPDATE phpvms_pilots SET salt = 'changed' WHERE pilotid = 1"
+request GET pilot/statistics "" "$session"
+expect_status 401
+expect_json .message 'The session provided is not valid'
+sql "UPDATE phpvms_pilots SET salt = 'salt1' WHERE pilotid = 1"
+
+check "a path outside the route list answers 404"
+request GET flights/../pilot/statistics "" "$session"
+expect_status 404
+expect_json .message 'The handler provided could not be found'
+request GET nope/nothing "" "$session"
+expect_status 404
+expect_json .message 'The handler provided could not be found'
+request GET pilot/statistics/extra "" "$session"
+expect_status 404
+expect_json .message 'The handler provided could not be found'
+request GET assets/module "" "$session"
+expect_status 404
+expect_json .message 'The handler provided could not be found'
+
+check "a handler name that is not plain answers 404"
+site_request GET api/php.vms5/pilot/statistics "" "$session"
+expect_status 404
+expect_json .message 'The handler provided could not be found'
+site_request GET api/nothere
+expect_status 404
+expect_json .message 'The handler provided could not be found'
+
+check "a version that is not a version number is ignored"
+request GET "pilot/statistics?v=../../x" "" "$session"
+expect_status 200
+expect_json .pirepsFiled 1
+request GET "/?v=../../x"
+expect_status 200
+expect_json .apiVersion 1.0.3
+
+check "the sign-in routes are open whatever their case"
+request GET pilot/Resume
+expect_status 405
+expect_json .message 'POST request method expected, received a GET request instead.'
+request GET PILOT/VERIFY
+expect_status 405
+request GET pilot/LOGIN
+expect_status 405
+
+check "the version folder and the config file are not served"
+site_request GET 1.0.3/handlers/phpvms5/assets/module.php
+expect_status 403
+site_request GET 1.0.3/handlers/phpvms5/pilot/statistics.php
+expect_status 403
+site_request GET smartcars-config.php
+expect_status 403

@@ -1,5 +1,4 @@
 <?php
-$database->createTable('smartCARS3_Sessions', 'pilotID int(11) NOT NULL, sessionID varchar(256) NOT NULL, expiry int(11) NOT NULL, PRIMARY KEY(pilotID, sessionID)');
 $database->execute('DELETE FROM smartCARS3_Sessions WHERE expiry < ?', array(time()));
 
 function getURL() {
@@ -39,17 +38,11 @@ if($session[1]['sub'] === null || $session[1]['exp'] === null)
 {
     error(401, 'The session given was not signed by this website');
 }
-$validSessions = $database->fetch('SELECT sessionID FROM smartCARS3_Sessions WHERE pilotID=? AND expiry=? AND sessionID=?', array($session[1]['sub'], $session[1]['exp'], $_POST['session']));
-if(count($validSessions) === 0)
+$result = findSessionPilot($database, $_POST['session']);
+if($result === null)
 {
     error(401, 'The session given was not valid');
 }
-$result = $database->fetch('SELECT code, pilotid, firstname, lastname, email, rankid, ranklevel FROM ' . dbPrefix . 'pilots WHERE pilotid=?', array($session[1]['sub']));
-if($result === array())
-{
-    error(500, 'The session was found, but there was no valid pilot. Please report this to the VA');
-}
-$result = $result[0];
 
 $dbid = intval($result['pilotid']);
 $pilotid = $result['code'];
