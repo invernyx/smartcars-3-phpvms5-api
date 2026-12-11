@@ -357,3 +357,23 @@ expect_status 200
 [ "$(sql "SELECT uuid FROM smartCARS3_OngoingFlights WHERE bidID = $bid")" = "$first" ] || fail "the position went to $(sql "SELECT uuid FROM smartCARS3_OngoingFlights WHERE bidID = $bid"), expected $first"
 request POST flights/cancel "{\"bidID\":$bid}" "$session"
 sql "DELETE FROM phpvms_bids WHERE bidid = $bid"
+
+check "a booked flight whose PIREP insert fails answers 500, records nothing and keeps its bid; a retry files it"
+age_pireps
+bid=$(book 1 6)
+uuid=$(start_flight "$bid" "$session")
+request POST flights/update "$(update_body "{\"uuid\":\"$uuid\"}")" "$session"
+sql "CREATE TRIGGER smartcars_check_pirep_insert BEFORE INSERT ON phpvms_pireps FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'refused by the check'"
+request POST flights/complete "$(complete_body "{\"uuid\":\"$uuid\"}")" "$session"
+sql "DROP TRIGGER IF EXISTS smartcars_check_pirep_insert"
+expect_status 500
+[ "$(flight_row "$uuid")" = "$(printf 'open\tNULL\tNULL')" ] || fail "the flight row changed: $(flight_row "$uuid")"
+[ "$(sql "SELECT COUNT(*) FROM phpvms_bids WHERE bidid = $bid AND pilotid = 1 AND routeid = 6")" = 1 ] || fail "the bid was not restored"
+[ "$(sql "SELECT bidid FROM phpvms_schedules WHERE id = 6")" = "$bid" ] || fail "the schedule no longer names the bid"
+[ "$(sql "SELECT COUNT(*) FROM smartCARS3_FiledFlights WHERE bidID = $bid")" = 0 ] || fail "a filed flight was recorded"
+[ "$(sql "SELECT COUNT(*) FROM smartCARS3_OngoingFlights WHERE bidID = $bid")" -ge 1 ] || fail "the positions were removed"
+request POST flights/complete "$(complete_body "{\"uuid\":\"$uuid\"}")" "$session"
+expect_status 200
+pirep_id=$(printf '%s' "$BODY" | jq -r '.pirepID')
+[ "$(sql "SELECT CONCAT(pilotid, ' ', code, flightnum) FROM phpvms_pireps WHERE pirepid = '$pirep_id'")" = "1 VMS600" ] || fail "the retry did not file the flight"
+[ "$(pirep_data "$pirep_id")" = "$(printf '%s\tNULL' "$uuid")" ] || fail "unexpected PIREP data: $(pirep_data "$pirep_id")"

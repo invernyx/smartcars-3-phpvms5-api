@@ -5,6 +5,7 @@ require_once(__DIR__ . '/../assets/units.php');
 require_once(__DIR__ . '/../assets/flights.php');
 
 define('ACARS_CLIENT_MAX_LENGTH', 20);
+define('ACARS_FLIGHT_NUMBER_MAX_LENGTH', 11);
 define('PAUSED_PHASE_DETAIL', 'Paused');
 define('DIVERTED_PHASE_DETAIL', 'Diverted');
 
@@ -120,7 +121,7 @@ require_once('../core/common/ACARSData.class.php');
 
 $flightUpdate = ACARSData::UpdateFlightData($pilotID, array(
     'pilotid' => $pilotID,
-    'flightnum' => $flightDetails['code'] . $flightDetails['flightnum'],
+    'flightnum' => substr($flightDetails['code'] . $flightDetails['flightnum'], 0, ACARS_FLIGHT_NUMBER_MAX_LENGTH),
     'aircraft' => $aircraft,
     'lat' => $_POST['latitude'],
     'lng' => $_POST['longitude'],
