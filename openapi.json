@@ -1374,7 +1374,8 @@
                                         "type": "integer"
                                     },
                                     "uuid": {
-                                        "type": "string"
+                                        "type": "string",
+                                        "description": "Ignored: phpVMS 5 has no column for it"
                                     }
                                 }
                             }

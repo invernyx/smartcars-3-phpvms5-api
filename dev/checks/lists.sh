@@ -182,6 +182,15 @@ expect_json '.[] | select(.number == "200") | .route | tojson' '[]'
 expect_json '.[] | select(.number == "400") | .flightTime' 1.33
 expect_json '.[] | select(.number == "400") | .route | tojson' '["MERIT","ROBUC"]'
 
+check "flights/bookings splits a route on any run of whitespace and sends [] for a blank one, like search"
+sql "UPDATE phpvms_schedules SET route = '  ' WHERE id = 5"
+sql "UPDATE phpvms_schedules SET route = ' MERIT  ROBUC\tDCT ' WHERE id = 6"
+sql "INSERT INTO phpvms_bids (pilotid, routeid, dateadded) VALUES (1, 5, NOW()), (1, 6, NOW())"
+request GET flights/bookings "" "$pilot1"
+expect_status 200
+expect_json '.[] | select(.number == "500") | .route | tojson' '[]'
+expect_json '.[] | select(.number == "600") | .route | tojson' '["MERIT","ROBUC","DCT"]'
+
 check "a charter on a km airline stores its schedule distance in km"
 charter_distance() {
     sql "SELECT s.distance FROM phpvms_bids b JOIN phpvms_schedules s ON s.id = b.routeid WHERE b.bidid = '$1'"

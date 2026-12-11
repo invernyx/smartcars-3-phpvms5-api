@@ -38,7 +38,8 @@ foreach($schedules as $idx=>$schedule)
     }
     $schedules[$idx]['daysOfWeek'] = $daysOfWeek;
     // Correct route to be array
-    $schedules[$idx]['route'] = $schedules[$idx]['route'] === '' ? array() : explode(' ', $schedules[$idx]['route']);
+    $route = trim((string) $schedules[$idx]['route']);
+    $schedules[$idx]['route'] = $route === '' ? array() : preg_split('/\s+/', $route);
     // Departure time
     $departureTime = explode(':', $schedules[$idx]['departureTime']);
     $schedules[$idx]['departureTime'] = $departureTime[0] . ':' . $departureTime[1];
