@@ -88,21 +88,43 @@ function canonicalScriptUrl($url)
     return $host . $port . rtrim($path, '/') . '/';
 }
 
+/**
+ * The module folder's path under the phpVMS root, as '/smartcars' or '/tools/smartcars', with links
+ * resolved on both sides. Null when the folder is not inside the root: its URL cannot be told then.
+ */
+function moduleFolderUrlPath($moduleFolder, $siteRoot)
+{
+    $module = is_string($moduleFolder) ? realpath($moduleFolder) : false;
+    $root = is_string($siteRoot) ? realpath($siteRoot) : false;
+    if ($module === false || $root === false) {
+        return null;
+    }
+    $module = str_replace('\\', '/', $module);
+    $root = rtrim(str_replace('\\', '/', $root), '/') . '/';
+    if (strncmp($module, $root, strlen($root)) !== 0) {
+        return null;
+    }
+    return '/' . substr($module, strlen($root));
+}
+
 function moduleScriptUrl()
 {
     $url = scriptUrlSetting();
     if ($url === '') {
-        if (!defined('SITE_URL') || !is_string(SITE_URL)) {
+        if (!defined('SITE_URL') || !is_string(SITE_URL) || !defined('SITE_ROOT')) {
             return null;
         }
-        $url = rtrim(trim(SITE_URL), '/') . '/' . basename(dirname(__DIR__, 4)) . SCRIPT_URL_HANDLER_PATH;
+        $folderPath = moduleFolderUrlPath(dirname(__DIR__, 4), SITE_ROOT);
+        if ($folderPath === null) {
+            return null;
+        }
+        $url = rtrim(trim(SITE_URL), '/') . $folderPath . SCRIPT_URL_HANDLER_PATH;
     }
     return canonicalScriptUrl($url);
 }
 
-// The dev site mounts a test key beside smartcars-config.php. The release archive never holds one
-// (dev/build-release.sh refuses an archive with a .pem) and the module writes no file there but
-// smartcars-config.php, so no request can add a key: whoever can write this file can already run PHP.
+// The dev site mounts a test key beside smartcars-config.php, trusted there only (isDevSite). The release
+// archive never holds one either (dev/build-release.sh refuses an archive with a .pem).
 function signingKeys()
 {
     static $keys = null;
@@ -111,10 +133,10 @@ function signingKeys()
     }
     $keys = SMARTCARS_AIRLINE_PUBLIC_KEYS;
     $testKeyPath = dirname(__DIR__, 4) . '/' . AIRLINE_TEST_KEY_FILE;
-    if (is_file($testKeyPath)) {
+    if (isDevSite() && is_file($testKeyPath)) {
         $pem = file_get_contents($testKeyPath);
         if (is_string($pem) && $pem !== '') {
-            error_log('smartCARS: the airline test key ' . AIRLINE_TEST_KEY_FILE . ' is trusted; remove it from a live site');
+            error_log('smartCARS: the airline test key ' . AIRLINE_TEST_KEY_FILE . ' is trusted on this dev site');
             $keys[AIRLINE_TEST_KEY_ID] = $pem;
         }
     }
@@ -260,8 +282,9 @@ function signedRequestRefusal(array $headers, $body, $purpose, $canonicalScriptU
 function recordSignedNonce(Database $database, $nonce, $keepUntil, $now)
 {
     try {
-        // A nonce whose time passed belongs to a request the expiry check refuses, so it is no longer needed.
-        $deleted = $database->execute('DELETE FROM ' . SIGNED_REQUEST_NONCE_TABLE . ' WHERE keepUntil < ?', array($now));
+        // A nonce whose time passed belongs to a request the expiry check refuses. The margin keeps it for
+        // another host on the same database whose clock runs behind and would still accept that request.
+        $deleted = $database->execute('DELETE FROM ' . SIGNED_REQUEST_NONCE_TABLE . ' WHERE keepUntil < ?', array($now - SIGNED_REQUEST_MAX_CLOCK_SKEW_SEC));
         if ($deleted !== true) {
             // The class only: a database exception's message can carry the statement and its values.
             error_log('smartCARS: the signed request nonces whose time passed could not be deleted' . (is_object($deleted) ? ': ' . get_class($deleted) : ''));

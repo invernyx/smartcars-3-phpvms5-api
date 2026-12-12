@@ -212,6 +212,9 @@ if (count($requestURL) > 0) {
     }
 
     if (isset($signedRoutes[$route])) {
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            refuse(405, 'Method not allowed', 'invalid_request');
+        }
         require_once($handlerFolder . '/assets/signed-requests.php');
         // The signature covers the raw body: a signed route reads it from $signedBody, never from fields PHP parsed.
         $_POST = array();

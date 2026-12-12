@@ -21,6 +21,13 @@ function moduleConfig()
     return $config;
 }
 
+// Only the dev site's local.config.php (dev/setup.sh) defines the constant: a test key file left on, or
+// copied to, a live site is never trusted.
+function isDevSite()
+{
+    return defined('SMARTCARS_DEV_SITE') && SMARTCARS_DEV_SITE === true;
+}
+
 function aircraftNameFormat()
 {
     $config = moduleConfig();

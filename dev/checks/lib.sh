@@ -1,5 +1,6 @@
 MODULE_URL="${MODULE_URL:-http://web/smartcars/api/phpvms5}"
 OVERRIDES_FILE=/overrides/overrides.php
+LIVE_SITE_FILE=/overrides/live-site
 MODULE_CONFIG_FILE=/module-root/smartcars-config.php
 SIGNER_URL="${MODULE_URL%/smartcars/*}/smartcars-dev/sign-request.php"
 SITE_SCRIPT_URL="${MODULE_URL#*://}/"
@@ -191,7 +192,15 @@ set_config() {
 }
 
 clear_config() {
-    rm -f "$OVERRIDES_FILE"
+    rm -f "$OVERRIDES_FILE" "$LIVE_SITE_FILE"
+}
+
+as_live_site() {
+    touch "$LIVE_SITE_FILE"
+}
+
+as_dev_site() {
+    rm -f "$LIVE_SITE_FILE"
 }
 
 set_module_config() {

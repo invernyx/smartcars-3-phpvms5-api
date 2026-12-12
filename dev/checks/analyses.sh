@@ -122,6 +122,13 @@ expect_json 'length' 0
 request POST pireps/analyses/search '{"pirepIDs":["104"]}' "$session7"
 expect_json 'length' 1
 
+check "The analysis test key is trusted on the dev site only"
+as_live_site
+request POST pireps/analyses "$(signed_upload 101 "$landing" "$takeoff")" "$session"
+as_dev_site
+expect_status 200
+expect_row 101 "landingVerified, takeoffVerified" "$(printf '0\t0')"
+
 check "A signed analysis whose trackingId is the PIREP's stored tracking id is verified and replaces the unsigned copy"
 request POST pireps/analyses "$(signed_upload 101 "$landing" "$takeoff")" "$session"
 expect_status 200

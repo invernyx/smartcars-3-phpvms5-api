@@ -264,8 +264,8 @@ send_signed
 expect_status 204
 clear_module_config
 
-check "the nonces whose time passed are deleted when a request is accepted, the others kept"
-sql "INSERT INTO smartCARS3_SignedNonces (nonce, keepUntil) VALUES ('00000000000000000000000000000001', $((NOW - 5))), ('00000000000000000000000000000002', $((NOW + 300)))"
+check "the nonces whose time passed more than 60 s ago are deleted when a request is accepted, the others kept"
+sql "INSERT INTO smartCARS3_SignedNonces (nonce, keepUntil) VALUES ('00000000000000000000000000000001', $((NOW - 600))), ('00000000000000000000000000000002', $((NOW + 300))), ('00000000000000000000000000000003', $((NOW - 5)))"
 sign_request revoke "$REVOKE_BODY" "key=stranger"
 send_signed
 expect_status 401
@@ -281,6 +281,41 @@ fi
 if [ "$(nonce_count 00000000000000000000000000000002)" != 1 ]; then
     fail "a nonce still in its window was deleted"
 fi
+if [ "$(nonce_count 00000000000000000000000000000003)" != 1 ]; then
+    fail "a nonce whose time passed less than 60 s ago was deleted"
+fi
+
+check "a signed route answers 405 to any method but POST, before the signature"
+sign_request revoke "$REVOKE_BODY"
+for method in GET PUT DELETE PATCH; do
+    request "$method" "$SIGNED_ROUTE" "$REVOKE_BODY" "" "${SIGNED_HEADERS[@]}"
+    expect_status 405
+    expect_json .message 'Method not allowed'
+    expect_json .code invalid_request
+    expect_no_log "$REFUSED_LOG"
+done
+if [ "$(nonce_count "$SIGNED_NONCE")" != 0 ]; then
+    fail "a refused method stored the nonce"
+fi
+send_signed
+expect_status 204
+
+check "the test key is trusted on the dev site only"
+as_live_site
+sign_request revoke "$REVOKE_BODY"
+send_signed
+as_dev_site
+expect_signature_refused key
+expect_no_log 'test key'
+send_signed
+expect_status 204
+expect_log 'smartCARS: the airline test key smartcars-airline-test-key.pem is trusted on this dev site'
+
+check "the derived script URL holds the module folder's path under the phpVMS root, links resolved"
+MODULE_URL="${SIGNER_URL%/*}" request GET script-url-check.php?v=2.1.0
+expect_status 200
+expect_json '.failures | join("; ")' ''
+expect_json .cases 7
 
 check "a request whose nonce cannot be stored is refused: nonce"
 sql "RENAME TABLE smartCARS3_SignedNonces TO smartCARS3_SignedNoncesAway"

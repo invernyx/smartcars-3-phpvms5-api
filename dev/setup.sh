@@ -53,6 +53,9 @@ set_error_handler(function ($level, $message, $file) {
     return $isCoreFile && in_array($level, array(E_NOTICE, E_STRICT, E_DEPRECATED, E_USER_NOTICE, E_USER_DEPRECATED, E_WARNING, E_USER_WARNING), true);
 });
 
+// The module trusts its test key files only where this is true; a check turns it off with the live-site file (dev/checks/lib.sh).
+define('SMARTCARS_DEV_SITE', !file_exists('/var/www/overrides/live-site'));
+
 // The checks read the module's log lines from this file (dev/checks/lib.sh expect_log).
 ini_set('log_errors', '1');
 ini_set('error_log', '/var/www/logs/php-error.log');

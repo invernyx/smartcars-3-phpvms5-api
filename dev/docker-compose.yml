@@ -44,6 +44,7 @@ services:
       - ./airline-test-private.pem:/var/www/dev-keys/airline-test-private.pem:ro
       - ./checks/sign-request.php:/var/www/html/smartcars-dev/sign-request.php:ro
       - ./checks/airline-samples-check.php:/var/www/html/smartcars-dev/airline-samples-check.php:ro
+      - ./checks/script-url-check.php:/var/www/html/smartcars-dev/script-url-check.php:ro
       - ./checks/airline-samples:/var/www/airline-samples:ro
       - ./.phpvms/overrides:/var/www/overrides:ro
       - ./.phpvms/logs:/var/www/logs

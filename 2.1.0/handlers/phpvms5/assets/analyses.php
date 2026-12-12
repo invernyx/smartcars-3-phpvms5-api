@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/config.php';
 require_once __DIR__ . '/analysis-key.php';
 
 define('ANALYSIS_SIGNATURE_PREFIX', 'smartcars-analysis-v1.');
@@ -48,17 +49,16 @@ function analysisSignedParts()
     );
 }
 
-// The dev site mounts a test key beside smartcars-config.php. The release archive never holds one
-// (dev/build-release.sh refuses an archive with a .pem) and the module writes no file there but
-// smartcars-config.php, so no request can add a key: whoever can write this file can already run PHP.
+// The dev site mounts a test key beside smartcars-config.php, trusted there only (isDevSite). The release
+// archive never holds one either (dev/build-release.sh refuses an archive with a .pem).
 function analysisPublicKeys()
 {
     $keys = ANALYSIS_PUBLIC_KEYS;
     $testKeyPath = dirname(__DIR__, 4) . '/' . ANALYSIS_TEST_KEY_FILE;
-    if (is_file($testKeyPath)) {
+    if (isDevSite() && is_file($testKeyPath)) {
         $pem = file_get_contents($testKeyPath);
         if (is_string($pem) && $pem !== '') {
-            error_log('smartCARS: the analysis test key ' . ANALYSIS_TEST_KEY_FILE . ' is trusted; remove it from a live site');
+            error_log('smartCARS: the analysis test key ' . ANALYSIS_TEST_KEY_FILE . ' is trusted on this dev site');
             $keys[] = $pem;
         }
     }
