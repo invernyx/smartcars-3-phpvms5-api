@@ -17,15 +17,23 @@ if(!isset($_POST['session']) || !is_string($_POST['session']))
 {
     refuseVerify();
 }
-$session = explode('.', $_POST['session']);
-if(count($session) !== 3)
+if(isTokenShaped($_POST['session']))
 {
-    refuseVerify();
+    $expiry = tokenAnswerExpiry();
 }
-$payload = json_decode(base64_decode(strtr($session[1], '-_', '+/')), true);
-if(!is_array($payload) || !isset($payload['exp']) || !is_int($payload['exp']))
+else
 {
-    refuseVerify();
+    $session = explode('.', $_POST['session']);
+    if(count($session) !== 3)
+    {
+        refuseVerify();
+    }
+    $payload = json_decode(base64_decode(strtr($session[1], '-_', '+/')), true);
+    if(!is_array($payload) || !isset($payload['exp']) || !is_int($payload['exp']))
+    {
+        refuseVerify();
+    }
+    $expiry = $payload['exp'];
 }
 $result = findSessionPilot($database, $_POST['session']);
 if($result === null || pilotRefusal($result) !== null)
@@ -33,5 +41,5 @@ if($result === null || pilotRefusal($result) !== null)
     refuseVerify();
 }
 
-echo(json_encode(pilotProfile($database, $result, $_POST['session'], $payload['exp'])));
+echo(json_encode(pilotProfile($database, $result, $_POST['session'], $expiry)));
 ?>

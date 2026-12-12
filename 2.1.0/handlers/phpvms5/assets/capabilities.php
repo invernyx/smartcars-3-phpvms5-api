@@ -1,16 +1,18 @@
 <?php
 require_once(__DIR__ . '/config.php');
+require_once(__DIR__ . '/signed-requests.php');
 
 function routeCapabilityMap()
 {
     return array(
-        '' => array('flight-phases'),
+        '' => array('flight-phases', 'smartcars-tokens'),
         'flights/search/arrivals' => array('arrival-search'),
         'flights/destinations' => array('flight-destinations', 'destination-routes'),
         'flights/divert' => array('divert'),
         'flights/free/start' => array('free-flights'),
         'pireps/analyses' => array('flight-analyses', 'verified-analyses'),
         'pireps/analyses/search' => array('flight-analyses', 'verified-analyses'),
+        'smartcars/token' => array('smartcars-tokens'),
     );
 }
 
@@ -21,6 +23,8 @@ function isCapabilityOn($capability)
             return diversionsEnabled();
         case 'free-flights':
             return freeFlightsEnabled();
+        case 'smartcars-tokens':
+            return tokensEnabled() && canVerifySignedRequests();
         case 'verified-analyses':
             // Without OpenSSL every signed analysis is stored unverified.
             return function_exists('openssl_verify');

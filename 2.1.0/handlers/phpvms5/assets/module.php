@@ -1,4 +1,6 @@
 <?php
+require_once __DIR__ . '/tokens.php';
+
 // ---------------------------------------------------------------------------
 // Schema
 // ---------------------------------------------------------------------------
@@ -171,22 +173,33 @@ function findSessionPilot(Database $database, $token)
     if (!is_string($token) || $token === '')
         return null;
     try {
+        if (isTokenShaped($token))
+            return tokenPilot($database, $token);
         return sessionPilot($database, $token);
-    } catch (Exception $e) {
-        error_log('smartCARS: the session could not be checked: ' . $e->getMessage());
+    } catch (Throwable $e) {
+        error_log('smartCARS: the session could not be checked: ' . describeTokenFailure($e));
         error(500, 'The session could not be checked');
     }
 }
 
-function sessionPilot(Database $database, $token)
+/**
+ * A row stored raw by a module before 2.0.0 is accepted unless $isRawAccepted is false: it carries no
+ * saltFingerprint, so a password change would not end what is issued from it.
+ */
+function sessionPilot(Database $database, $token, $isRawAccepted = true)
 {
     $tokenHash = hash('sha256', $token);
-    $sessions = $database->fetch(
-        'SELECT pilotID, sessionID, isHashed, saltFingerprint FROM smartCARS3_Sessions WHERE expiry >= ? AND ((isHashed = 1 AND sessionID = ?) OR (isHashed = 0 AND sessionID = ?))',
-        array(time(), $tokenHash, $token)
-    );
+    $sessions = $isRawAccepted
+        ? $database->fetch(
+            'SELECT pilotID, sessionID, isHashed, saltFingerprint FROM smartCARS3_Sessions WHERE expiry >= ? AND ((isHashed = 1 AND sessionID = ?) OR (isHashed = 0 AND sessionID = ?))',
+            array(time(), $tokenHash, $token)
+        )
+        : $database->fetch(
+            'SELECT pilotID, sessionID, isHashed, saltFingerprint FROM smartCARS3_Sessions WHERE expiry >= ? AND isHashed = 1 AND sessionID = ?',
+            array(time(), $tokenHash)
+        );
     if ($sessions === null)
-        error(500, 'The session could not be checked');
+        throw new RuntimeException('The sessions could not be read');
     foreach ($sessions as $session) {
         $isHashed = intval($session['isHashed']) === 1;
         // The column's collation ignores case, so the exact match is made here.
@@ -194,7 +207,7 @@ function sessionPilot(Database $database, $token)
             continue;
         $pilots = $database->fetch('SELECT * FROM ' . dbPrefix . 'pilots WHERE pilotid = ?', array($session['pilotID']));
         if ($pilots === null)
-            error(500, 'The session could not be checked');
+            throw new RuntimeException('The pilot could not be read');
         if ($pilots === array())
             continue;
         $pilot = $pilots[0];

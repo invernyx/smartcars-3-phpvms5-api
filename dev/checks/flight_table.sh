@@ -5,7 +5,7 @@ module_columns() {
 check "GET / lists flight-analyses, verified-analyses and divert, and not free-flights by default"
 request GET /
 expect_status 200
-expect_json '.capabilities | join(",")' arrival-search,destination-routes,divert,flight-analyses,flight-destinations,flight-phases,verified-analyses
+expect_json '.capabilities | join(",")' arrival-search,destination-routes,divert,flight-analyses,flight-destinations,flight-phases,smartcars-tokens,verified-analyses
 
 check "GET / lists free-flights while freeFlights is on"
 set_module_config "'freeFlights' => true"

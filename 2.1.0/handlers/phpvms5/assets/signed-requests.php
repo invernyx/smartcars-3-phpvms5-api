@@ -169,9 +169,11 @@ function signedRequestPublicKey($pem)
     return $key;
 }
 
+// The bundled keys only: the capabilities are read before phpVMS is loaded, when isDevSite cannot tell yet,
+// and signingKeys keeps the list it first builds.
 function canVerifySignedRequests()
 {
-    foreach (signingKeys() as $pem) {
+    foreach (SMARTCARS_AIRLINE_PUBLIC_KEYS as $pem) {
         if (signedRequestPublicKey($pem) !== null) {
             return true;
         }
@@ -328,9 +330,9 @@ function refuseSignature()
  * The body of a request smartCARS signed for this site and for $purpose, decoded. Any other request
  * ends here: every refusal of the signature answers the same, whatever failed, and nothing the request
  * names is looked up before it verified. The body is the bytes as sent, which the signature covers,
- * never $_POST.
+ * never $_POST; $rawBody receives those bytes.
  */
-function verifiedSignedBody(Database $database, $purpose)
+function verifiedSignedBody(Database $database, $purpose, &$rawBody = null)
 {
     $scriptUrl = moduleScriptUrl();
     if ($scriptUrl === null) {
@@ -370,5 +372,6 @@ function verifiedSignedBody(Database $database, $purpose)
     if ($signedBody === null) {
         refuse(400, 'Invalid request', 'invalid_request');
     }
+    $rawBody = $body;
     return $signedBody;
 }

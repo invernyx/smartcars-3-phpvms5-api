@@ -13,7 +13,8 @@ if(!isset($_POST['session']))
 }
 assertData($_POST, array('session' => 'string'));
 
-if(count(explode('.', $_POST['session'])) !== 3)
+$isToken = isTokenShaped($_POST['session']);
+if(!$isToken && count(explode('.', $_POST['session'])) !== 3)
 {
     refuse(400, 'The session provided was not in valid JWT format', 'invalid_request');
 }
@@ -28,6 +29,12 @@ if($refusal !== null)
     refuse($refusal[0], $refusal[1], $refusal[2]);
 }
 
+// A token is answered back, never swapped for a 7-day session: that would outlive its revoke.
+if($isToken)
+{
+    echo(json_encode(pilotProfile($database, $result, $_POST['session'], tokenAnswerExpiry())));
+    exit;
+}
 $issuedSession = issueSession($database, $result);
 echo(json_encode(pilotProfile($database, $result, $issuedSession['session'], $issuedSession['expiry'])));
 ?>

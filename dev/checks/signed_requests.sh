@@ -202,7 +202,11 @@ fill=$(bytes_of $((4096 - 12)))
 body="{\"token\":\"$fill\"}"
 sign_request revoke "$body"
 send_signed "$body"
-expect_status 204
+expect_invalid_request
+expect_no_log "$REFUSED_LOG"
+if [ "$(nonce_count "$SIGNED_NONCE")" != 1 ]; then
+    fail "the 4096-byte request was not verified"
+fi
 body="{\"token\":\"a$fill\"}"
 sign_request revoke "$body"
 send_signed "$body"
@@ -335,9 +339,9 @@ expect_json .canonicalUrls 80
 expect_json .cases 31
 expect_json .accepted 9
 
-check "the signed route lists no capability yet"
+check "the revoke route lists no capability, the module lists smartcars-tokens while tokens are on"
 request OPTIONS "$SIGNED_ROUTE"
 expect_status 200
 expect_header X-SmartCARS-Capability ''
 request GET /
-expect_json '.capabilities | join(",")' arrival-search,destination-routes,divert,flight-analyses,flight-destinations,flight-phases,verified-analyses
+expect_json '.capabilities | join(",")' arrival-search,destination-routes,divert,flight-analyses,flight-destinations,flight-phases,smartcars-tokens,verified-analyses

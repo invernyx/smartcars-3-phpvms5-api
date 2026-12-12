@@ -1,12 +1,12 @@
-check "OPTIONS and HEAD on / answer the flight-phases capability with no body"
+check "OPTIONS and HEAD on / answer the root capabilities with no body"
 request OPTIONS /
 expect_status 200
 expect_empty_body
-expect_header X-SmartCARS-Capability flight-phases
+expect_header X-SmartCARS-Capability "flight-phases, smartcars-tokens"
 request HEAD /
 expect_status 200
 expect_empty_body
-expect_header X-SmartCARS-Capability flight-phases
+expect_header X-SmartCARS-Capability "flight-phases, smartcars-tokens"
 
 check "OPTIONS flights/destinations answers its two capabilities with no body"
 request OPTIONS flights/destinations

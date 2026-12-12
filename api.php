@@ -190,11 +190,11 @@ if (count($requestURL) > 0) {
         'flights/search/arrivals', 'flights/start', 'flights/unbook', 'flights/update',
         'pireps/analyses', 'pireps/analyses/search', 'pireps/details', 'pireps/latest', 'pireps/search',
         'data/aircraft', 'data/airports', 'data/news',
-        'smartcars/token/revoke',
+        'smartcars/token', 'smartcars/token/exchange', 'smartcars/token/revoke',
     );
     $openRoutes = array('pilot/login', 'pilot/resume', 'pilot/verify');
     // Requests smartCARS signs, by the purpose their signature names; they carry no session.
-    $signedRoutes = array('smartcars/token/revoke' => 'revoke');
+    $signedRoutes = array('smartcars/token' => 'token', 'smartcars/token/exchange' => 'exchange', 'smartcars/token/revoke' => 'revoke');
     if (!in_array($route, $routes, true)) {
         error(404, 'The handler provided could not be found');
     }
@@ -218,7 +218,8 @@ if (count($requestURL) > 0) {
         require_once($handlerFolder . '/assets/signed-requests.php');
         // The signature covers the raw body: a signed route reads it from $signedBody, never from fields PHP parsed.
         $_POST = array();
-        $signedBody = verifiedSignedBody($database, $signedRoutes[$route]);
+        $signedRawBody = null;
+        $signedBody = verifiedSignedBody($database, $signedRoutes[$route], $signedRawBody);
     } else if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $json = json_decode(file_get_contents('php://input'), true);
         if ($json !== null)
