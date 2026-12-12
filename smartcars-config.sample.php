@@ -8,6 +8,16 @@ return array(
     'diversions' => true,
     // true: pilots can fly and file flights that are not on the schedule, paid like charters.
     'freeFlights' => false,
+    // true: pilots can join the airline from smartCARS; needs tokens on.
+    'registration' => false,
+    // true: smartCARS can keep pilots signed in with tokens; false suspends the tokens already issued.
+    'tokens' => true,
+    // The airline code pilots who join from smartCARS get; empty: the site's only enabled airline.
+    'registrationAirline' => '',
+    // The hub ICAO pilots who join from smartCARS get; empty: the site's only hub.
+    'registrationHub' => '',
+    // The script URL listed for the airline in smartCARS; empty: derived from SITE_URL and the module's folder.
+    'scriptUrl' => '',
     'charter' => array(
         'pricePerPassenger' => 10,
         'pricePerPound' => 0.10,

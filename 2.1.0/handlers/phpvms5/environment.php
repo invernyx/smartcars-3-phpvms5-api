@@ -1,5 +1,5 @@
 <?php
-// smartCARS 2.0.0 API
+// smartCARS 2.1.0 API
 // phpVMS 5 handler
 // Requires PHP 7.0 or later
 

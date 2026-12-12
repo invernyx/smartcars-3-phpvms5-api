@@ -1,5 +1,5 @@
 <?php
-// smartCARS 2.0.0 API
+// smartCARS 2.1.0 API
 // Requires PHP 7.0 or later
 
 header('Content-type: application/json');
@@ -155,7 +155,7 @@ function assertData($source, $data)
 $isPreflight = $_SERVER['REQUEST_METHOD'] === 'OPTIONS' || $_SERVER['REQUEST_METHOD'] === 'HEAD';
 
 if (count($requestURL) > 0) {
-    $defaultVersion = '2.0.0';
+    $defaultVersion = '2.1.0';
     $handler = $requestURL[0];
     if (!preg_match('/^[a-z0-9_]+$/', $handler) || !file_exists($defaultVersion . '/handlers/' . $handler . '/environment.php')) {
         if ($isPreflight)

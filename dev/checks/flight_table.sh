@@ -22,7 +22,7 @@ expect_json '.capabilities | index("divert") != null' false
 expect_json '.capabilities | index("flight-analyses") != null' true
 clear_module_config
 
-check "A module request moves a version 4 install to version 5 with the flight tables and columns"
+check "A module request moves a version 4 install to the current version with the flight tables and columns"
 session=$(login 1 password)
 sql 'DROP TABLE IF EXISTS smartCARS3_Flights, smartCARS3_FlightAnalyses'
 sql 'ALTER TABLE smartCARS3_PirepData DROP COLUMN trackingID, DROP COLUMN plannedArrival'
@@ -30,7 +30,7 @@ sql 'ALTER TABLE smartCARS3_OngoingFlights DROP COLUMN uuid'
 sql 'UPDATE smartCARS3_Schema SET version = 4'
 request GET data/news "" "$session"
 expect_status 200
-[ "$(sql 'SELECT MAX(version) FROM smartCARS3_Schema')" = 5 ] || fail "smartCARS3_Schema does not hold 5"
+[ "$(sql 'SELECT MAX(version) FROM smartCARS3_Schema')" = 6 ] || fail "smartCARS3_Schema does not hold 6"
 [ "$(module_columns smartCARS3_Flights)" = uuid,pilotID,bidID,kind,code,flightnum,depicao,arricao,aircraftID,route,cruise,diversion,state,pirepID,createdAt,updatedAt ] || fail "smartCARS3_Flights columns: $(module_columns smartCARS3_Flights)"
 [ "$(module_columns smartCARS3_FlightAnalyses)" = pirepID,pilotID,formatVersion,touchdownRateFpm,landingGrade,flightScore,landingAnalysis,flightScoreData,approachTrail,takeoffAnalysis,takeoffTrail,debrief,signedLandingAnalysis,signedTakeoffAnalysis,landingVerified,takeoffVerified,updatedAt ] || fail "smartCARS3_FlightAnalyses columns: $(module_columns smartCARS3_FlightAnalyses)"
 [ "$(module_columns smartCARS3_PirepData)" = pirepID,pilotID,score,cruiseLevel,blockFuel,zfw,blockOffTime,blockOnTime,blockTime,passengers,cargo,network,simVersion,filedAt,trackingID,plannedArrival ] || fail "smartCARS3_PirepData columns: $(module_columns smartCARS3_PirepData)"

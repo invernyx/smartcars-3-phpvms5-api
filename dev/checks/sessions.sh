@@ -41,17 +41,17 @@ session_lookup_index() {
     sql "SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'smartCARS3_Sessions' AND INDEX_NAME = 'sessionLookup' AND COLUMN_NAME = 'sessionID' AND SEQ_IN_INDEX = 1"
 }
 
-check "every module table exists after the first request, at schema version 5"
+check "every module table exists after the first request, at schema version 6"
 if [ "$(sql "SELECT CHARACTER_MAXIMUM_LENGTH FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'smartCARS3_Sessions' AND COLUMN_NAME = 'sessionID'")" != 191 ]; then
     fail "a new smartCARS3_Sessions.sessionID is not varchar(191)"
 fi
-for table in Schema Sessions OngoingFlights FlightData BidAircraft LoginAttempts FiledFlights PirepData Flights FlightAnalyses; do
+for table in Schema Sessions OngoingFlights FlightData BidAircraft LoginAttempts FiledFlights PirepData Flights FlightAnalyses Tokens SignedNonces RegistrationEvents Housekeeping; do
     if [ "$(sql "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'smartCARS3_$table'")" != 1 ]; then
         fail "smartCARS3_$table does not exist"
     fi
 done
-if [ "$(sql 'SELECT version FROM smartCARS3_Schema' 2>/dev/null)" != 5 ]; then
-    fail "smartCARS3_Schema does not hold version 5"
+if [ "$(sql 'SELECT version FROM smartCARS3_Schema' 2>/dev/null)" != 6 ]; then
+    fail "smartCARS3_Schema does not hold version 6"
 fi
 if [ "$(session_lookup_index)" != 1 ]; then
     fail "a new smartCARS3_Sessions has no sessionLookup index on sessionID"
@@ -211,7 +211,7 @@ expect_status 200
 expect_json .pirepsFiled 1
 request GET "/?v=../../x"
 expect_status 200
-expect_json .apiVersion 2.0.0
+expect_json .apiVersion 2.1.0
 
 check "the sign-in routes are open whatever their case"
 request GET pilot/Resume
@@ -223,9 +223,9 @@ request GET pilot/LOGIN
 expect_status 405
 
 check "the version folder and the config file are not served"
-site_request GET 2.0.0/handlers/phpvms5/assets/module.php
+site_request GET 2.1.0/handlers/phpvms5/assets/module.php
 expect_status 403
-site_request GET 2.0.0/handlers/phpvms5/pilot/statistics.php
+site_request GET 2.1.0/handlers/phpvms5/pilot/statistics.php
 expect_status 403
 site_request GET smartcars-config.php
 expect_status 403

@@ -55,6 +55,55 @@ sql 'DROP TABLE IF EXISTS smartCARS3_PirepData'
 sql 'UPDATE smartCARS3_Schema SET version = 3'
 request GET data/news "" "$session"
 expect_status 200
-[ "$(sql 'SELECT MAX(version) FROM smartCARS3_Schema')" = 5 ] || fail "smartCARS3_Schema does not hold 5"
+[ "$(sql 'SELECT MAX(version) FROM smartCARS3_Schema')" = 6 ] || fail "smartCARS3_Schema does not hold 6"
 [ "$(sql "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'smartCARS3_PirepData'")" = 1 ] || fail "smartCARS3_PirepData does not exist"
 [ "$(sql "SELECT GROUP_CONCAT(COLUMN_NAME ORDER BY ORDINAL_POSITION) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'smartCARS3_PirepData'")" = pirepID,pilotID,score,cruiseLevel,blockFuel,zfw,blockOffTime,blockOnTime,blockTime,passengers,cargo,network,simVersion,filedAt,trackingID,plannedArrival ] || fail "smartCARS3_PirepData does not have the expected columns"
+
+column_shapes() {
+    sql "SELECT GROUP_CONCAT(CONCAT_WS(':', COLUMN_NAME, DATA_TYPE, IFNULL(CHARACTER_MAXIMUM_LENGTH, '-'), IS_NULLABLE, IFNULL(COLUMN_DEFAULT, 'null'), IFNULL(COLLATION_NAME, '-'), IF(EXTRA = '', '-', EXTRA)) ORDER BY ORDINAL_POSITION SEPARATOR ' ') FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = '$1'"
+}
+
+index_columns() {
+    sql "SELECT GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = '$1' AND INDEX_NAME = '$2'"
+}
+
+table_options() {
+    sql "SELECT CONCAT(ENGINE, ':', TABLE_COLLATION) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = '$1'"
+}
+
+expect_tables_at_schema_6() {
+    [ "$(sql 'SELECT MAX(version) FROM smartCARS3_Schema')" = 6 ] || fail "smartCARS3_Schema does not hold 6"
+    local table
+    for table in smartCARS3_Tokens smartCARS3_SignedNonces smartCARS3_RegistrationEvents smartCARS3_Housekeeping; do
+        [ "$(table_options "$table")" = InnoDB:utf8_general_ci ] || fail "$table options: $(table_options "$table")"
+    done
+    [ "$(column_shapes smartCARS3_Tokens)" = "tokenHash:char:64:NO:null:ascii_bin:- pilotID:int:-:NO:null:-:- deviceReference:varchar:64:NO::ascii_bin:- isLink:tinyint:-:NO:0:-:- saltFingerprint:char:64:NO:null:ascii_bin:- createdAt:int:-:NO:null:-:- lastUsedAt:int:-:YES:null:-:-" ] || fail "smartCARS3_Tokens columns: $(column_shapes smartCARS3_Tokens)"
+    [ "$(index_columns smartCARS3_Tokens PRIMARY)" = tokenHash ] || fail "smartCARS3_Tokens primary key: $(index_columns smartCARS3_Tokens PRIMARY)"
+    [ "$(index_columns smartCARS3_Tokens tokensPilotDevice)" = pilotID,deviceReference ] || fail "smartCARS3_Tokens has no tokensPilotDevice index"
+    [ "$(index_columns smartCARS3_Tokens tokensIdle)" = isLink,lastUsedAt ] || fail "smartCARS3_Tokens has no tokensIdle index"
+    [ "$(column_shapes smartCARS3_SignedNonces)" = "nonce:char:32:NO:null:ascii_bin:- keepUntil:int:-:NO:null:-:-" ] || fail "smartCARS3_SignedNonces columns: $(column_shapes smartCARS3_SignedNonces)"
+    [ "$(index_columns smartCARS3_SignedNonces PRIMARY)" = nonce ] || fail "smartCARS3_SignedNonces primary key: $(index_columns smartCARS3_SignedNonces PRIMARY)"
+    [ "$(index_columns smartCARS3_SignedNonces signedNoncesKeepUntil)" = keepUntil ] || fail "smartCARS3_SignedNonces has no signedNoncesKeepUntil index"
+    [ "$(column_shapes smartCARS3_RegistrationEvents)" = "id:int:-:NO:null:-:auto_increment kind:varchar:16:NO:null:ascii_bin:- createdAt:int:-:NO:null:-:-" ] || fail "smartCARS3_RegistrationEvents columns: $(column_shapes smartCARS3_RegistrationEvents)"
+    [ "$(index_columns smartCARS3_RegistrationEvents PRIMARY)" = id ] || fail "smartCARS3_RegistrationEvents primary key: $(index_columns smartCARS3_RegistrationEvents PRIMARY)"
+    [ "$(index_columns smartCARS3_RegistrationEvents registrationEventsKind)" = kind,createdAt ] || fail "smartCARS3_RegistrationEvents has no registrationEventsKind index"
+    [ "$(column_shapes smartCARS3_Housekeeping)" = "name:varchar:32:NO:null:ascii_bin:- ranAt:int:-:NO:null:-:-" ] || fail "smartCARS3_Housekeeping columns: $(column_shapes smartCARS3_Housekeeping)"
+    [ "$(index_columns smartCARS3_Housekeeping PRIMARY)" = name ] || fail "smartCARS3_Housekeeping primary key: $(index_columns smartCARS3_Housekeeping PRIMARY)"
+}
+
+check "A first module request creates the token, nonce, registration and housekeeping tables at schema 6"
+request GET /
+expect_status 200
+expect_tables_at_schema_6
+
+check "A module request moves a version 5 install to version 6 and keeps its data"
+session=$(login 1 password)
+sql 'DROP TABLE IF EXISTS smartCARS3_Tokens, smartCARS3_SignedNonces, smartCARS3_RegistrationEvents, smartCARS3_Housekeeping'
+sql 'UPDATE smartCARS3_Schema SET version = 5'
+sql 'INSERT INTO smartCARS3_FiledFlights (pilotID, bidID, pirepID, filedAt) VALUES (1, 4242, 1, 1700000000)'
+request GET pilot/statistics "" "$session"
+expect_status 200
+expect_json .pirepsFiled 1
+expect_tables_at_schema_6
+[ "$(sql 'SELECT CONCAT(pilotID, ":", pirepID, ":", filedAt) FROM smartCARS3_FiledFlights WHERE bidID = 4242')" = 1:1:1700000000 ] || fail "the filed flight row was not kept"
+[ "$(sql 'SELECT COUNT(*) FROM smartCARS3_Sessions WHERE pilotID = 1')" -ge 1 ] || fail "the session rows were not kept"

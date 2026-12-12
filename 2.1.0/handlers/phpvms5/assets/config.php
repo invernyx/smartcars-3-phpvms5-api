@@ -39,3 +39,36 @@ function freeFlightsEnabled()
     $config = moduleConfig();
     return isset($config['freeFlights']) && (bool) $config['freeFlights'];
 }
+
+function registrationEnabled()
+{
+    $config = moduleConfig();
+    return isset($config['registration']) && $config['registration'] === true;
+}
+
+function tokensEnabled()
+{
+    $config = moduleConfig();
+    return !array_key_exists('tokens', $config) || $config['tokens'] === true;
+}
+
+function moduleStringSetting($name)
+{
+    $config = moduleConfig();
+    return isset($config[$name]) && is_string($config[$name]) ? trim($config[$name]) : '';
+}
+
+function registrationAirlineSetting()
+{
+    return moduleStringSetting('registrationAirline');
+}
+
+function registrationHubSetting()
+{
+    return moduleStringSetting('registrationHub');
+}
+
+function scriptUrlSetting()
+{
+    return moduleStringSetting('scriptUrl');
+}

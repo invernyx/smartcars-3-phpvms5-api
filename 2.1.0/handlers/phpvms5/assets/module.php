@@ -3,7 +3,7 @@
 // Schema
 // ---------------------------------------------------------------------------
 
-define('MODULE_SCHEMA_VERSION', 5);
+define('MODULE_SCHEMA_VERSION', 6);
 
 function runModuleStatement(Database $database, $statement, $parameters = array())
 {
@@ -81,6 +81,18 @@ function migrateModuleSchema(Database $database)
         if (!runModuleStatement($database, 'CREATE TABLE IF NOT EXISTS ' . $table . ' (' . $definition . ')'))
             return false;
     }
+    // Named explicitly: an old site's server may default to MyISAM or latin1.
+    $ascii = 'CHARACTER SET ascii COLLATE ascii_bin';
+    $innoDbTables = array(
+        'smartCARS3_Tokens' => "tokenHash CHAR(64) $ascii NOT NULL PRIMARY KEY, pilotID INT NOT NULL, deviceReference VARCHAR(64) $ascii NOT NULL DEFAULT '', isLink TINYINT NOT NULL DEFAULT 0, saltFingerprint CHAR(64) $ascii NOT NULL, createdAt INT NOT NULL, lastUsedAt INT NULL, INDEX tokensPilotDevice (pilotID, deviceReference), INDEX tokensIdle (isLink, lastUsedAt)",
+        'smartCARS3_SignedNonces' => "nonce CHAR(32) $ascii NOT NULL PRIMARY KEY, keepUntil INT NOT NULL, INDEX signedNoncesKeepUntil (keepUntil)",
+        'smartCARS3_RegistrationEvents' => "id INT NOT NULL AUTO_INCREMENT PRIMARY KEY, kind VARCHAR(16) $ascii NOT NULL, createdAt INT NOT NULL, INDEX registrationEventsKind (kind, createdAt)",
+        'smartCARS3_Housekeeping' => "name VARCHAR(32) $ascii NOT NULL PRIMARY KEY, ranAt INT NOT NULL",
+    );
+    foreach ($innoDbTables as $table => $definition) {
+        if (!runModuleStatement($database, 'CREATE TABLE IF NOT EXISTS ' . $table . ' (' . $definition . ') ENGINE=InnoDB DEFAULT CHARSET=utf8'))
+            return false;
+    }
 
     if (!addModuleColumn($database, 'smartCARS3_Sessions', 'isHashed', 'TINYINT NOT NULL DEFAULT 0'))
         return false;
@@ -124,6 +136,7 @@ function ensureModuleSchema(Database $database)
 // ---------------------------------------------------------------------------
 
 define('SESSION_LIFETIME_SECONDS', 604800);
+define('REGISTRATION_SESSION_LIFETIME_SECONDS', 2592000);
 
 function base64UrlEncode($bytes)
 {
@@ -135,9 +148,9 @@ function saltFingerprint(array $pilot)
     return hash('sha256', 'smartcars-session|' . $pilot['password'] . '|' . $pilot['salt']);
 }
 
-function issueSession(Database $database, array $pilot)
+function issueSession(Database $database, array $pilot, $lifetimeSeconds = SESSION_LIFETIME_SECONDS)
 {
-    $expiry = time() + SESSION_LIFETIME_SECONDS;
+    $expiry = time() + $lifetimeSeconds;
     $token = base64UrlEncode(json_encode(array('typ' => 'JWT', 'alg' => 'HS256')))
         . '.' . base64UrlEncode(json_encode(array('sub' => intval($pilot['pilotid']), 'exp' => $expiry)))
         . '.' . base64UrlEncode(random_bytes(32));
