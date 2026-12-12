@@ -15,7 +15,7 @@
                         "description": "200 - Return the API version",
                         "headers": {
                             "X-SmartCARS-Capability": {
-                                "description": "Comma-separated list of the capabilities of this route; contains flight-phases, and smartcars-register and smartcars-tokens while they are listed",
+                                "description": "Comma-separated list of the capabilities of this route; contains flight-phases, and auto-update, smartcars-register and smartcars-tokens while they are listed",
                                 "schema": {
                                     "type": "string",
                                     "example": "flight-phases"
@@ -41,7 +41,7 @@
                                         },
                                         "capabilities": {
                                             "type": "array",
-                                            "description": "The optional features this backend supports, sorted: arrival-search, destination-routes, flight-destinations, flight-phases (flights/update accepts the generic phase names PRE_FLIGHT, TAXI_OUT, TAXI_IN and COMPLETE), flight-analyses, verified-analyses (only when PHP has OpenSSL), divert (only while the diversions setting is on), free-flights (only while the freeFlights setting is on), smartcars-tokens (only while the tokens setting is on) and smartcars-register (only while the registration and tokens settings are both on); the last two only while a bundled smartCARS public key loads as a P-256 key. The same names as the X-SmartCARS-Capability response header",
+                                            "description": "The optional features this backend supports, sorted: arrival-search, auto-update (only while the autoUpdate setting is on and the server can update the module: PHP's OpenSSL and Zip extensions, curl or allow_url_fopen, and write access to the module folder, its top-level files and every folder of the installed version), destination-routes, flight-destinations, flight-phases (flights/update accepts the generic phase names PRE_FLIGHT, TAXI_OUT, TAXI_IN and COMPLETE), flight-analyses, verified-analyses (only when PHP has OpenSSL), divert (only while the diversions setting is on), free-flights (only while the freeFlights setting is on), smartcars-tokens (only while the tokens setting is on) and smartcars-register (only while the registration and tokens settings are both on); the last two only while a bundled smartCARS public key loads as a P-256 key. The same names as the X-SmartCARS-Capability response header",
                                             "items": {
                                                 "type": "string"
                                             }
@@ -1574,7 +1574,7 @@
         "/flights/cancel": {
             "post": {
                 "summary": "Cancel Flight",
-                "description": "Cancel an ongoing flight. With a uuid that names one of the pilot's flights, bidID is optional; a uuid sent with the bidID of another booking answers 404 no_active_flight. A uuid the module does not know for this pilot, sent with a bidID, carries on by that booking. Without a uuid, the flight is found by bidID: the newest open flight of that booking, else the booking alone (a flight started before this version). A uuid alone is enough; a uuid the module does not know for this pilot answers 200 and changes nothing. A uuid cancels only the flight it names, even when its booking holds another flight started since; a bidID alone cancels the booking's open flights. A cancelled booked flight keeps its booking. A call that sends a bidID keeps the answers of earlier 2.0.0 builds: when the booking was removed meanwhile, 409 flight_already_filed if it was filed, else 404 no_active_flight",
+                "description": "Cancel an ongoing flight. With a uuid that names one of the pilot's flights, bidID is optional; a uuid sent with the bidID of another booking answers 404 no_active_flight. A uuid the module does not know for this pilot, sent with a bidID, carries on by that booking. Without a uuid, the flight is found by bidID: the newest open flight of that booking, else the booking alone (a flight started before this version). A uuid alone is enough; a uuid the module does not know for this pilot answers 200 and changes nothing. A uuid cancels only the flight it names, even when its booking holds another flight started since; a bidID alone cancels the booking's open flights. A cancelled booked flight keeps its booking. A call that sends a bidID for a booking removed meanwhile answers 409 flight_already_filed if it was filed, else 404 no_active_flight",
                 "requestBody": {
                     "content": {
                         "application/json": {
@@ -3029,7 +3029,7 @@
                                                 ],
                                                 "minimum": 0,
                                                 "maximum": 100,
-                                                "description": "The score sent when the PIREP was filed, 1 to 100, or null when none was stored (a PIREP filed before 2.0.0 or by another client, or a score of 0)"
+                                                "description": "The score sent when the PIREP was filed, 1 to 100, or null when none was stored (a PIREP filed before 2.1.0 or by another client, or a score of 0)"
                                             }
                                         }
                                     }
@@ -4083,7 +4083,7 @@
                 "tags": [
                     "smartCARS registration and tokens"
                 ],
-                "description": "Sent by the smartCARS servers only, never by the smartCARS app: the request is signed for this site's smartCARS script URL and for this route's purpose (exchange), and checked against the public keys bundled in the module (assets/smartcars-keys.php); there is nothing to configure besides the settings. The body is the raw JSON text the signature covers, at most 4096 bytes, read as sent (never as form fields). POST only: another method answers 405 invalid_request, OPTIONS and HEAD the capability header. Issues the smartCARS token smartCARS keeps for the pilot whose session is sent, so smartCARS no longer needs to keep the session. phpVMS 5 has no API key: the apiKey field carries a live session this module issued since 2.0.0 (the one pilot/login answered when the pilot linked the airline in smartCARS, or the one smartcars/register answered); a session stored by a version before 2.0.0, and a smartCARS token, are refused. The token issued is not counted among the pilot's 20 device tokens and never ends for being unused. Only available while the tokens setting is on (capability smartcars-tokens, named on smartcars/token).",
+                "description": "Sent by the smartCARS servers only, never by the smartCARS app: the request is signed for this site's smartCARS script URL and for this route's purpose (exchange), and checked against the public keys bundled in the module (assets/smartcars-keys.php); there is nothing to configure besides the settings. The body is the raw JSON text the signature covers, at most 4096 bytes, read as sent (never as form fields). POST only: another method answers 405 invalid_request, OPTIONS and HEAD the capability header. Issues the smartCARS token smartCARS keeps for the pilot whose session is sent, so smartCARS no longer needs to keep the session. phpVMS 5 has no API key: the apiKey field carries a live session this module issued since 2.1.0 (the one pilot/login answered when the pilot linked the airline in smartCARS, or the one smartcars/register answered); a session stored by 1.0.x, and a smartCARS token, are refused. The token issued is not counted among the pilot's 20 device tokens and never ends for being unused. Only available while the tokens setting is on (capability smartcars-tokens, named on smartcars/token).",
                 "parameters": [
                     {
                         "$ref": "#/components/parameters/SmartcarsKeyId"
@@ -4165,7 +4165,7 @@
                         }
                     },
                     "401": {
-                        "description": "401 - The request signature is refused (code signature_refused), or the session is unknown, expired, stored by a version before 2.0.0, ended by a password change, or a smartCARS token (code invalid_token)",
+                        "description": "401 - The request signature is refused (code signature_refused), or the session is unknown, expired, stored by 1.0.x, ended by a password change, or a smartCARS token (code invalid_token)",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -4306,6 +4306,161 @@
                     }
                 }
             }
+        },
+        "/auto-update": {
+            "options": {
+                "summary": "Auto-update Capability",
+                "security": [],
+                "tags": [
+                    "Auto-update"
+                ],
+                "description": "A plain OPTIONS (or HEAD) answers the X-SmartCARS-Capability header while the autoUpdate setting is on and the server can update the module. Never opens the database.",
+                "responses": {
+                    "200": {
+                        "description": "200 - The feature is available when the header is present",
+                        "headers": {
+                            "X-SmartCARS-Capability": {
+                                "description": "Comma-separated list of capabilities of this route; contains auto-update only while the feature is available",
+                                "schema": {
+                                    "type": "string",
+                                    "example": "auto-update"
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "post": {
+                "summary": "Update nudge",
+                "security": [],
+                "tags": [
+                    "Auto-update"
+                ],
+                "description": "Sent by the smartCARS servers only, never by the smartCARS app: when a release of the module is published on GitHub, and once a day as a catch-up, to a site whose script URL is listed with https and whose GET / lists auto-update. Signed with a key only the smartCARS servers hold and checked against the public keys bundled in the module (assets/analysis-key.php), the keys that verify flight analyses; there is nothing to configure besides the autoUpdate setting. POST only: another method answers 405 invalid_request, OPTIONS and HEAD the capability header. The body never decides what is installed: the module asks GitHub for the latest published release of invernyx/smartcars-3-phpvms5-api (drafts and prereleases refused), installs its zip asset smartcars-phpvms5-api-<version>.zip when it is newer than the installed version and was not rolled back before, checks that GET / answers the new version and puts the old one back otherwise. The update runs in this request after the 202 is sent (with Connection: close and its length); where the server cannot detach the answer, the caller waits for the update. The answers are checked in this order: 200 while the setting is off, 200 without OpenSSL (nothing written), 401, 200 on a server that cannot update the module (recorded, the hour not started), 429, 202. The outcome is recorded in the smartCARS3_AutoUpdate table and PHP's error log; see the README's Auto-update section.",
+                "parameters": [
+                    {
+                        "name": "X-SmartCARS-Timestamp",
+                        "in": "header",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "pattern": "^[0-9]{1,12}$"
+                        },
+                        "description": "Unix time in seconds, digits only; must be within 5 minutes of the server's clock"
+                    },
+                    {
+                        "name": "X-SmartCARS-Signature",
+                        "in": "header",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        },
+                        "description": "Base64 RSA PKCS#1 v1.5 SHA-256 signature over <timestamp>.<raw body>"
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "reason",
+                                    "tag"
+                                ],
+                                "properties": {
+                                    "reason": {
+                                        "type": "string",
+                                        "enum": [
+                                            "release",
+                                            "daily"
+                                        ],
+                                        "description": "Why the nudge was sent"
+                                    },
+                                    "tag": {
+                                        "type": [
+                                            "string",
+                                            "null"
+                                        ],
+                                        "description": "The release tag that was published (null for the daily catch-up); a hint only, used to ask GitHub once more when its answer may come from a cache"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "200 - Auto-update is disabled, or not supported on this server (the reason in the message: openssl, zip, no_http or not_writable). Nothing is done",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "202": {
+                        "description": "202 - Update started: it runs in this request after the answer",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        },
+                        "headers": {
+                            "Connection": {
+                                "description": "close: the answer ends here while the update runs on",
+                                "schema": {
+                                    "type": "string",
+                                    "example": "close"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "401 - The timestamp is not digits only or is more than 5 minutes from the server's clock, or the signature is not valid",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "405": {
+                        "description": "405 - A method other than POST (code invalid_request)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Refusal"
+                                }
+                            }
+                        }
+                    },
+                    "429": {
+                        "description": "429 - A nudge was answered 202 less than an hour ago, or an update is running",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "500 - The module's tables or the auto-update state could not be read or written",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     },
     "components": {
@@ -4321,7 +4476,7 @@
                     },
                     "code": {
                         "type": "string",
-                        "description": "Set on the refusals added or changed in 2.0.0 and 2.1.0, invalid_request on every refusal of invalid request data; see the Refusal schema"
+                        "description": "Set on the refusals added or changed in 2.1.0, invalid_request on every refusal of invalid request data; see the Refusal schema"
                     }
                 }
             },
@@ -4649,7 +4804,7 @@
                 }
             },
             "Refusal": {
-                "description": "A refusal added or changed in 2.0.0 or 2.1.0: a readable message and a stable code",
+                "description": "A refusal added or changed in 2.1.0: a readable message and a stable code",
                 "type": "object",
                 "required": [
                     "message",

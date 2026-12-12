@@ -16,6 +16,7 @@ smartCARS 3 is a web-based flight tracking system for virtual airlines. It is a 
 - PHP Database Objects (PDO) Extension
 - PHP's OpenSSL extension, for verified analyses and for registration and tokens from smartCARS. Without it the module works, stores every analysis unverified, refuses every signed request and lists neither `verified-analyses`, `smartcars-register` nor `smartcars-tokens` (see "Flight analyses" and "smartCARS registration and tokens").
 - For flight analyses, MySQL's `max_allowed_packet` of 4 MB or more and PHP's `post_max_size` large enough for the upload (see "Flight analyses").
+- For auto-update, which is optional and off by default: PHP's OpenSSL and Zip (`ZipArchive`) extensions, curl or `allow_url_fopen`, a module folder the web server can write, and a script URL listed with `https` (see "Auto-update").
 - A database user that can create and alter tables: the module creates and updates its own `smartCARS3_` tables on the first request after an install or an upgrade.
 - A webserver that accepts the Authorization header (Apache, nginx, etc.)
     - If you are using a shared hosting provider, you may need to contact them to enable this feature.
@@ -63,17 +64,20 @@ This URL will be the "Script URL" option in smartCARS 3 Central when managing yo
 ## Upgrading
 1. Copy the new release over the module folder: `api.php`, `.htaccess`, `smartcars-config.sample.php` and the new version folder.
 2. From 1.0.x only: the charter prices now live in `smartcars-config.php` (see Installation, Step 2), not in `charter.php`. If you changed `$pricePerPassenger` or `$pricePerPound` in the old version folder's `flights/charter.php`, copy those values into `smartcars-config.php` now, before the next step.
-3. Delete the old version folder (`2.0.0` when upgrading from 2.0.0, `1.0.2` when upgrading from 1.0.x). The module answers with version 2.1.0; an old folder left behind is dead code on the server.
+3. Delete the old version folder (`1.0.2` when upgrading from 1.0.x). The module answers with the new version; an old folder left behind is dead code on the server.
 4. nginx only: add the `deny` blocks of Installation, Step 3.
 5. Open the handler URL (Installation, Step 4) to confirm the version. The module's tables are updated on the first smartCARS request after the upgrade (a sign-in, for example), not by the handler URL. If the database user cannot create or alter tables, that request answers `500` "The smartCARS tables could not be created or updated" and the cause is written to PHP's error log.
 
-Each version's notes under "Changelog" ("Upgrading") list what it needs besides these steps. From 1.0.x, follow those of 2.0.0 and then those of 2.1.0.
+Each version's notes under "Changelog" ("Upgrading") list what it needs besides these steps. From 1.0.x, follow those of 2.1.0.
+
+From 2.1.0 on, a site with auto-update on (see "Auto-update") takes these steps by itself for each new release; that version's notes still apply.
 
 ## Settings
 
 The site's settings live in `smartcars-config.php` beside `api.php` (see Installation, Step 2). A setting missing from it takes the value of `smartcars-config.sample.php`.
 
 - **Aircraft name** (`aircraftName`): the aircraft name `data/aircraft` sends. `plain` (default): the aircraft's full name. `detailed`: the full name followed by its registration, `Boeing 737-800 (N738VM)`. Any other value reads as `plain`.
+- **Auto-update** (`autoUpdate`): `false` (default). With `true`, the module installs each new release of itself when the smartCARS servers say one is out, checks the site answers with it and puts the old version back otherwise (see "Auto-update"). Only the boolean `true` turns it on (`1` or `'yes'` read as off).
 - **Charter prices** (`charter`): `pricePerPassenger` (default 10) and `pricePerPound` (default 0.10), the price set on the schedule `flights/charter` creates, per passenger for a passenger charter and per pound for a cargo charter. A free flight is priced per passenger with `pricePerPassenger` (see "Free flights").
 - **Diversions** (`diversions`): `true` (default) lets pilots divert a flight in progress (see "Diversions"). With `false`, `flights/divert` answers `422` `diversion_disabled` and `divert` is not listed; a diversion recorded before the setting was turned off is still filed.
 - **Free flights** (`freeFlights`): `false` (default). With `true`, pilots can fly and file flights that are not on the schedule, paid like charters (see "Free flights"); with `false`, `flights/free/start` answers `422` `free_flights_disabled` and `free-flights` is not listed.
@@ -85,7 +89,7 @@ The site's settings live in `smartcars-config.php` beside `api.php` (see Install
 
 ## Capabilities
 
-`GET /` answers `capabilities`, the optional features this module supports: `arrival-search` (`flights/search/arrivals`), `flight-destinations` and `destination-routes` (`flights/destinations`, the arrivals of a departure and the routes of a search), `flight-phases` (`flights/update` takes smartCARS 4's generic phase names), `flight-analyses` (`pireps/analyses` and `pireps/analyses/search`), `verified-analyses` (the same routes check signed analyses; listed only when PHP has OpenSSL), `divert` (`flights/divert`; listed only while the `diversions` setting is on), `free-flights` (`flights/free/start`; listed only while the `freeFlights` setting is on), `smartcars-tokens` (`smartcars/token`, `smartcars/token/exchange` and `smartcars/token/revoke`; listed only while the `tokens` setting is on) and `smartcars-register` (`smartcars/register`; listed only while the `registration` and `tokens` settings are both on). Each route behind one also names it in the `X-SmartCARS-Capability` response header, for `OPTIONS` and `HEAD` too; `flight-phases` has no route of its own and is named on `GET /`, and of the token routes only `smartcars/token` names `smartcars-tokens`. `smartcars-register` and `smartcars-tokens` are listed only while one of the public keys bundled in the module loads as a P-256 key (PHP with OpenSSL), and the settings are read from `smartcars-config.php` on every request, so a capability goes as soon as its setting goes off. A plain `OPTIONS` or `HEAD` on `smartcars/register` or `smartcars/token`, with no signature, answers the header, which is how smartCARS detects them (see "smartCARS registration and tokens"). The module never lists `flight-events`, `iata-flight-types` or `auto-update`. `OPTIONS` and `HEAD` never open the database, and `GET /` reads none of the module's tables (phpVMS's own configuration loading, which every other request goes through too, still connects to it).
+`GET /` answers `capabilities`, the optional features this module supports: `auto-update` (`auto-update`; listed only while the `autoUpdate` setting is on and the server can update the module, see "Auto-update"), `arrival-search` (`flights/search/arrivals`), `flight-destinations` and `destination-routes` (`flights/destinations`, the arrivals of a departure and the routes of a search), `flight-phases` (`flights/update` takes smartCARS 4's generic phase names), `flight-analyses` (`pireps/analyses` and `pireps/analyses/search`), `verified-analyses` (the same routes check signed analyses; listed only when PHP has OpenSSL), `divert` (`flights/divert`; listed only while the `diversions` setting is on), `free-flights` (`flights/free/start`; listed only while the `freeFlights` setting is on), `smartcars-tokens` (`smartcars/token`, `smartcars/token/exchange` and `smartcars/token/revoke`; listed only while the `tokens` setting is on) and `smartcars-register` (`smartcars/register`; listed only while the `registration` and `tokens` settings are both on). Each route behind one also names it in the `X-SmartCARS-Capability` response header, for `OPTIONS` and `HEAD` too; `flight-phases` has no route of its own and is named on `GET /`, and of the token routes only `smartcars/token` names `smartcars-tokens`. `smartcars-register` and `smartcars-tokens` are listed only while one of the public keys bundled in the module loads as a P-256 key (PHP with OpenSSL), and the settings are read from `smartcars-config.php` on every request, so a capability goes as soon as its setting goes off. A plain `OPTIONS` or `HEAD` on `smartcars/register` or `smartcars/token`, with no signature, answers the header, which is how smartCARS detects them (see "smartCARS registration and tokens"). `auto-update` is named on `GET /` as well as on its route. The module never lists `flight-events` or `iata-flight-types`. `OPTIONS` and `HEAD` never open the database, and `GET /` reads none of the module's tables (phpVMS's own configuration loading, which every other request goes through too, still connects to it); while `autoUpdate` is on, they look through the installed version's folders to tell whether the web server can write them.
 
 ## Units
 
@@ -99,7 +103,7 @@ phpVMS 5 has no PIREP before a flight is filed, so the module keeps its own reco
 - Without a `uuid`, as smartCARS 3 calls, the flight is found by `bidID`: the newest open flight of that booking, or the booking alone when it has none (a flight started before the upgrade), exactly as before. With neither, the call answers `400` `invalid_request` "A uuid or a bidID is required".
 - Positions are stored with the tracking id, so a free flight's path reaches `pireps/details` like a booked one's.
 - A filed or cancelled flight: `flights/update` answers an empty `200` and changes nothing; `flights/complete` answers the PIREP filed, or `409` `flight_not_in_progress` for a cancelled flight; `flights/divert` answers `409` `flight_not_in_progress`.
-- `flights/cancel` accepts `{ uuid }` alone. A `uuid` the module does not know for this pilot answers `200` and changes nothing, as in the phpVMS 7 module; an unknown booking still answers `404` `no_active_flight`. A filed flight answers `409` `flight_already_filed`, a flight already cancelled `200`. A `uuid` cancels only the flight it names, even when its booking holds another flight started since (a flight restarted on the same booking), whose positions are kept; a `bidID` alone cancels the booking's open flights and positions. A cancelled booked flight keeps its booking. A call that sends a `bidID` keeps 2.0.0's answers: when the booking was removed meanwhile, `409` `flight_already_filed` if it was filed, else `404` `no_active_flight` (the flight is cancelled all the same).
+- `flights/cancel` accepts `{ uuid }` alone. A `uuid` the module does not know for this pilot answers `200` and changes nothing, as in the phpVMS 7 module; an unknown booking still answers `404` `no_active_flight`. A filed flight answers `409` `flight_already_filed`, a flight already cancelled `200`. A `uuid` cancels only the flight it names, even when its booking holds another flight started since (a flight restarted on the same booking), whose positions are kept; a `bidID` alone cancels the booking's open flights and positions. A cancelled booked flight keeps its booking. A call that sends a `bidID` for a booking removed meanwhile answers `409` `flight_already_filed` if it was filed, else `404` `no_active_flight` (the flight is cancelled all the same).
 - `flights/complete`, `flights/cancel` and `flights/divert` of one flight run one after another: a booked flight is locked by its booking, a free flight by its tracking id, and a call that waits 10 seconds answers `409` `flight_busy`.
 - Clean-up, at each flight start: an open flight not updated for 48 hours is dropped as abandoned (see "Limitations"), and a filed or cancelled one after 7 days. The PIREP keeps its tracking id in `smartCARS3_PirepData`.
 
@@ -185,7 +189,7 @@ A refusal answers `{ "message": "...", "code": "..." }`. `message` is the reason
 | `pilot_suspended`           | `403`  | the pilot's status may not sign in (`PILOT_STATUS_TYPES` `canlogin`; inactive and banned in the default config)                                                                                                                                                                                                                           | `pilot/login`, `pilot/resume`, every authenticated route, `smartcars/token`, `smartcars/token/exchange` |
 | `too_many_attempts`         | `429`  | 10 failed sign-ins for the pilot account in the last minute                                                                                                                                                                                                                                                                               | `pilot/login`                                                                                           |
 | `signature_refused`         | `401`  | the request is not one the smartCARS servers signed for this site and this route, it expired or was seen before, or the site has no usable smartCARS script URL                                                                                                                                                                           | `smartcars/register`, `smartcars/token`, `smartcars/token/exchange`, `smartcars/token/revoke`           |
-| `invalid_token`             | `401`  | the smartCARS token is unknown, revoked, a device's unused for 90 days or no longer valid (the pilot's password changed), or the session sent to the exchange is unknown, expired, from before 2.0.0 or ended by a password change                                                                                                        | `smartcars/token`, `smartcars/token/exchange`                                                           |
+| `invalid_token`             | `401`  | the smartCARS token is unknown, revoked, a device's unused for 90 days or no longer valid (the pilot's password changed), or the session sent to the exchange is unknown, expired, stored by 1.0.x or ended by a password change                                                                                                          | `smartcars/token`, `smartcars/token/exchange`                                                           |
 | `tokens_disabled`           | `403`  | the `tokens` setting is off                                                                                                                                                                                                                                                                                                               | `smartcars/token`, `smartcars/token/exchange`                                                           |
 | `token_failed`              | `500`  | the token could not be issued or deleted (the database); nothing is issued, a token to delete may still work, and the request can be sent again later                                                                                                                                                                                     | `smartcars/token`, `smartcars/token/exchange`, `smartcars/token/revoke`                                 |
 | `registration_closed`       | `403`  | the `registration` or the `tokens` setting is off                                                                                                                                                                                                                                                                                         | `smartcars/register`                                                                                    |
@@ -236,7 +240,7 @@ When signed requests are refused with the reason `signature`, compare the script
 
 A smartCARS token is `sct_` followed by 43 characters. The module stores only its SHA-256 hash, in the `smartCARS3_Tokens` table, with the device reference smartCARS sent: one token per device (a token issued again for the same pilot and device replaces the one before, whichever route issued either, as on phpVMS 7) and at most 20 device tokens per pilot (the oldest go first; the one just issued is never among them). The token issued by `smartcars/token/exchange`, which smartCARS itself keeps for the pilot, is not counted among the 20 and never removed to make room.
 
-A token is issued only on proof of the pilot, never for a pilot named by id: `smartcars/token` needs a valid smartCARS token of that pilot, and `smartcars/token/exchange` a session of the pilot, sent in its `apiKey` field. phpVMS 5 has no API key: smartCARS sends the session `pilot/login` answered when the pilot linked the airline in smartCARS, or the one a registration answered. Only a live session issued by this module since 2.0.0 is accepted: an unknown or expired one (a session lasts 7 days), one ended by a password change and one stored by a version before 2.0.0 answer `401` `invalid_token`, and the pilot signs in to the airline in smartCARS again. A token is never exchanged for another token. Both routes answer `200` `{ "pilotId": ..., "token": "..." }`, and refuse, in this order, with `403` `tokens_disabled` while the `tokens` setting is off, `400` `invalid_request` for a body that holds anything but the token or the session (`apiKey`, at most 255 bytes, no control character) and an optional `deviceId` (1 to 64 letters, digits, `_` or `-`), each a JSON string and never a number, `401` `invalid_token`, and the pilot's state refusals (`409` `pilot_pending`, `403` `pilot_rejected` or `pilot_suspended`). `smartcars/token/revoke` takes the token and nothing else, deletes it, which smartCARS does when a device signs out, and answers `204` also for an unknown token and while tokens are off.
+A token is issued only on proof of the pilot, never for a pilot named by id: `smartcars/token` needs a valid smartCARS token of that pilot, and `smartcars/token/exchange` a session of the pilot, sent in its `apiKey` field. phpVMS 5 has no API key: smartCARS sends the session `pilot/login` answered when the pilot linked the airline in smartCARS, or the one a registration answered. Only a live session issued by this module since 2.1.0 is accepted: an unknown or expired one (a session lasts 7 days), one ended by a password change and one stored by 1.0.x answer `401` `invalid_token`, and the pilot signs in to the airline in smartCARS again. A token is never exchanged for another token. Both routes answer `200` `{ "pilotId": ..., "token": "..." }`, and refuse, in this order, with `403` `tokens_disabled` while the `tokens` setting is off, `400` `invalid_request` for a body that holds anything but the token or the session (`apiKey`, at most 255 bytes, no control character) and an optional `deviceId` (1 to 64 letters, digits, `_` or `-`), each a JSON string and never a number, `401` `invalid_token`, and the pilot's state refusals (`409` `pilot_pending`, `403` `pilot_rejected` or `pilot_suspended`). `smartcars/token/revoke` takes the token and nothing else, deletes it, which smartCARS does when a device signs out, and answers `204` also for an unknown token and while tokens are off.
 
 When the database fails, the three routes answer `500` `token_failed`: no token is issued, a token that was to be deleted may still work, and smartCARS sends the request again later. PHP's error log gets one line, `smartCARS token request failed:` followed by the class of the error and the SQLSTATE of a database error, never the token, the session or the device reference.
 
@@ -282,6 +286,92 @@ The log has `smartCARS registration failed:` followed by the class of the error 
 
 On the module's dev site only (`dev/`), the module also trusts a test key in a file named `smartcars-airline-test-key.pem` beside `smartcars-config.php`, under the key id `airline-dev-test`: it reads the file only while phpVMS's configuration defines `SMARTCARS_DEV_SITE` as `true`, which a live site never should, and logs that it trusts it. Never copy that file onto a live site, and never define `SMARTCARS_DEV_SITE` there: whoever holds the key's private half could sign requests the site accepts. The release zip never holds one.
 
+## Auto-update
+
+The module can update itself whenever a new release of it is published on GitHub. The updater is off by default and does nothing until it is switched on.
+
+Settings (`smartcars-config.php`, see "Settings"):
+
+- `autoUpdate`: `true` turns the updater on; only the boolean `true` does (`1` or `'yes'` read as off). While it is off, the nudge route answers without doing anything and nothing is downloaded, written or cleared.
+
+The updater writes its state into the module's `smartCARS3_AutoUpdate` table (see "Reading the state" below). There is nothing else to configure: no secret, and no GitHub webhook on your side.
+
+The smartCARS servers send the nudge: a `POST <script URL>auto-update` (`https://yourdomain.com/smartcars/api/phpvms5/auto-update` for the folder of Installation, Step 4) when a release of the module is published on GitHub, and once a day as a catch-up (for a site that was down during a release, or could not update then). They nudge only a site whose script URL is listed with `https` and whose `GET /` answers the handler `phpvms5` and lists `auto-update`. The body is `{"reason": "release" | "daily", "tag": "<tag>" | null}` and never decides what is installed. Two headers sign it:
+
+- `X-SmartCARS-Timestamp`: Unix time in seconds, digits only.
+- `X-SmartCARS-Signature`: the base64 RSA PKCS#1 v1.5 SHA-256 signature over `<timestamp>.<raw body>`, verified against the public keys bundled in the module (`assets/analysis-key.php`). The same keys verify flight analyses, which sign `smartcars-analysis-v1.<payload>`, and the timestamp is digits only, so neither signature passes for the other.
+
+The answers, at the first that applies:
+
+1. `200` "Auto-update is disabled": the `autoUpdate` setting is off. Nothing is done.
+2. `200` "Auto-update is not supported on this server (openssl)": PHP has no OpenSSL, so no nudge can be verified. Nothing is written.
+3. `401`: the timestamp is not digits only or is more than 5 minutes from the server's clock, or the signature is not valid.
+4. `200` "Auto-update is not supported on this server (`<reason>`)": the server cannot update the module (`zip`, `no_http` or `not_writable`, below). The result `unsupported (<reason>)` is recorded, and the hour below does not start.
+5. `429`: a nudge was answered `202` less than an hour ago, or an update is running. The daily catch-up covers a release published within that hour.
+6. `202` "Update started".
+
+A method other than `POST` answers `405` (`OPTIONS` and `HEAD` answer the capability header), and a database failure while the state is read or written `500`.
+
+phpVMS 5 has no queue or cron, so the update runs in the nudge's own request, after the `202`: the module sends the answer with its length and `Connection: close`, keeps running when the caller hangs up and asks PHP for 600 seconds where the host allows it. Where the server can detach the answer (PHP-FPM, or a server that closes the connection once the announced length is sent), the caller gets the `202` at once; otherwise (some mod_php setups) the caller waits for the update. The smartCARS servers stop waiting after 10 seconds, and the update goes on.
+
+The update asks GitHub itself (`api.github.com`, over `https` with its certificate verified: a server whose PHP cannot make a verified TLS connection to GitHub records `failed: ...` at each nudge) for the latest published release of `invernyx/smartcars-3-phpvms5-api` (a draft or a prerelease is refused) and installs that release's zip asset, never anything named by the request, so a replayed nudge cannot install an older release. When GitHub reports the installed version but the nudge names another tag, it waits 5 seconds and asks once more before skipping, since GitHub's API can answer from a cache. The update:
+
+1. reads the installed version from `api.php` (the version it serves by default); a nudge sent to another version's folder (`?v=`) updates nothing;
+2. finishes or undoes what an update cut off half way left: a staging folder inside the installed version's folder (the top-level files it had backed up are put back first), and every folder in the module folder named like a version (`<n>.<n>.<n>`) other than the installed one, deleted with all it holds. This runs at every nudge answered `202`, so keep nothing of your own in a folder named like a version;
+3. skips when no release is published, when the release is the installed version or an older one, and when that release was rolled back before (until a newer release is published or the marker is cleared, below);
+4. stops, to try again at the next nudge, when the release has no asset `smartcars-phpvms5-api-<version>.zip`, when the site's script URL is not known (below), or when a folder inside the installed version's folder is not writable;
+5. downloads the asset over `https` only, the certificate verified, following redirects only to `https` hosts under `github.com` or `githubusercontent.com` (at most 5), at most 10 MiB, into a staging folder inside the installed version's folder, which the module's `.htaccess` and the nginx rules of Installation, Step 3 already refuse to web requests. Nothing is written outside the module folder;
+6. checks the archive before writing a file from it: the five top-level files of a release (`api.php`, `.htaccess`, `LICENSE`, `README.md`, `smartcars-config.sample.php`) and one folder named after the version that holds `handlers/phpvms5/environment.php`, nothing else; no `..`, absolute path, link, `.pem` file or `smartcars-config.php`; at most 2000 entries and 50 MiB unpacked. It then unpacks it, and checks that every PHP file parses and that the new `api.php` serves the new version;
+7. moves the new version folder into place, backs up the top-level files and replaces each with the new one, `api.php` last, each by a rename, so a request never reads half a file; then resets OPcache;
+8. requests `GET <script URL>`; unless it answers `200` JSON with `handler` `phpvms5` and `apiVersion` the new version, it puts the old files back, deletes the new folder and remembers the release as rolled back, with the reason. An answer that still names the old version (cached PHP code) is asked again, 3 times in all, 3 seconds apart, before the rollback; any other failure rolls back at once;
+9. once the new version answers, deletes the old version folder with the staging and the backup.
+
+`smartcars-config.php` is never touched, nor anything in the module folder besides the five top-level files, the version folders and the staging. The release's `.htaccess` replaces the module folder's at each update: a custom `.htaccess` in the module folder is overwritten, so put rules of your own in the server's configuration or in a folder above. New folders take the mode of the installed version's folder, new files that of its `handlers/phpvms5/environment.php`, and a replaced top-level file keeps the mode it had; all of them belong to the web server's user.
+
+### Servers that cannot update
+
+`auto-update` is listed (on `GET /` and in the `X-SmartCARS-Capability` header of `auto-update`) only while the `autoUpdate` setting is on and the server has all of:
+
+- PHP's OpenSSL extension (reason `openssl`);
+- PHP's Zip extension, `ZipArchive` (reason `zip`);
+- curl, or `allow_url_fopen` on (reason `no_http`);
+- write access, for the web server's user, to the module folder, to each of its top-level files and to every folder of the installed version (reason `not_writable`).
+
+Without one of them the capability is not listed, so the smartCARS servers do not nudge the site, and a nudge answers `200` with the reason.
+
+### The health check
+
+The module requests its own script URL (the `scriptUrl` setting, else the URL it derives, see "The script URL") from the server itself, with TLS verified, following redirects to the same host only (at most 3), within 10 seconds. It fails, and every release is rolled back with the cause in the result, when:
+
+- the server has no route to its own public address (some hosts' firewalls or address translation);
+- PHP cannot verify the site's own certificate (a self-signed one, or a certificate authority missing from PHP's bundle);
+- the web server has a single PHP worker, busy with the update itself: the check needs a second one (PHP-FPM's `pm.max_children` of at least 2).
+
+A script URL that names an IP address has no form the module can check (see "The script URL"), so the update stops before the download with `failed: the script URL of this site is not known`: list the site under its host name.
+
+### OPcache
+
+The module resets OPcache after switching the files. With `opcache.validate_timestamps=0`, or a `revalidate_freq` longer than the 6 seconds the health check waits, or an `opcache.restrict_api` that keeps the module from resetting the cache while it revalidates slower than that, the web server keeps serving the old `api.php` through the check: the update rolls back with "(the web server may be serving cached PHP code)" and skips that release until the marker is cleared (below), after the cache setting is fixed.
+
+### GitHub's rate limit
+
+The module asks GitHub's API without credentials, which GitHub allows 60 times an hour per IP address. On a shared host many sites can share that address: GitHub then refuses (`failed: GitHub answered 403` or `429`), and the next nudge tries again.
+
+### Reading the state
+
+The updater keeps one row, `id` 1, in `smartCARS3_AutoUpdate` (`SELECT * FROM smartCARS3_AutoUpdate;`), and writes each result to PHP's error log as `smartCARS: auto-update:` followed by the result:
+
+- `lastNudgeAt`: the Unix time of the last nudge answered `202`.
+- `lastResultAt`, `lastResultVersion` and `lastResult`: the time, the release and the outcome of the last run. `installed`; `skipped: ...` (no release, already installed, older, or rolled back before, with the reason of that rollback in parentheses); `failed: ...` (nothing was switched, and the next nudge tries again); `rolled back: ...` (with the reason); `unsupported (<reason>)`; `ROLLBACK FAILED, ...` when the old `api.php` could not be put back, in which case copy the module's files again by hand (see "Upgrading").
+- `rolledBackVersion` and `rolledBackReason`: the release that was rolled back and why. That release is skipped until a newer one is published. To retry it after fixing the cause (an unreachable script URL, a busy PHP-FPM, OPcache), clear the marker: `UPDATE smartCARS3_AutoUpdate SET rolledBackVersion = NULL, rolledBackReason = NULL WHERE id = 1;`. The next nudge, the daily one at the latest, tries the release again.
+
+### Limits
+
+- A request cut off during an update (a host's own time limit, a restart) is finished or undone by the next nudge: an update cut off before the new `api.php` was in puts the old files back, one cut off after it removes the old version folder.
+- A request already running the old version's code when its folder is deleted can fail once.
+- The first install of a version that can update itself, 2.1.0, is a manual copy (see "Upgrading").
+- On the module's dev site only, the module also trusts a nudge test key in a file named `smartcars-nudge-test-key.pem` beside `smartcars-config.php`, read only while phpVMS's configuration defines `SMARTCARS_DEV_SITE` as `true`, and logs that it does. Never copy that file onto a live site, and never define `SMARTCARS_DEV_SITE` there. The release zip never holds one.
+
 ## Limitations
 
 - Flights and bookings carry no `extensions`: phpVMS 5 has no schedule custom fields. Pilots do (`pilot/login`, `pilot/resume` and `pilot/verify` send them).
@@ -308,52 +398,26 @@ On the module's dev site only (`dev/`), the module also trusts a test key in a f
 
 ### 2.1.0
 
-Version 2.1.0 lets pilots signed in to smartCARS join the airline from smartCARS, and lets smartCARS keep a revocable token per device instead of a session, as the phpVMS 7 module 2.1.0 does. Both work only through requests the smartCARS servers sign for this site, and only for an airline whose script URL smartCARS lists with `https`. A smartCARS client needs no change: apart from the token being accepted wherever the session is, every request and answer stays as it was. Tested on phpVMS 5.5.2 with PHP 7.0 and PHP 7.4 and MySQL 5.7; MySQL 5.6, Apache 2.2, a signature image drawn with GD, and a registration and a token round through the smartCARS servers against a live site are still to be checked.
-
-**Upgrading**
-
-- From 2.0.0: copy the new files and delete the `2.0.0` folder (see "Upgrading"). From 1.0.x: follow the notes of 2.0.0 below as well.
-- The tables move to schema version 6 on the first smartCARS request after the upgrade: four new tables, `smartCARS3_Tokens`, `smartCARS3_SignedNonces`, `smartCARS3_RegistrationEvents` and `smartCARS3_Housekeeping`, created with the InnoDB engine. Until they exist, every signed request is refused.
-- Five new settings take the sample's values until you add them to your `smartcars-config.php`: registration from smartCARS off, smartCARS tokens on, and the registration airline, the registration hub and the script URL empty (see "Settings").
-- Check that the script URL the module derives is the one listed for the airline in smartCARS, and set `scriptUrl` if not (see "The script URL"). Until they match, every signed request is refused, and pilots keep signing in with sessions as before.
-- PHP's OpenSSL extension is needed for registration and tokens (see "Requirements").
-- No cron is needed: the module cleans its own tables as requests come in.
-- An airline linked in smartCARS with a session from a version before 2.0.0 gets no token for it: the pilot signs in to the airline in smartCARS again.
-
-**Added**
-
-- Registration from smartCARS: `POST smartcars/register` creates a pilot from the email address and name of a smartCARS account, through phpVMS 5's own registration steps, and answers a session of the new pilot, which smartCARS swaps for a smartCARS token at once. Off until the airline switches it on. See "smartCARS registration and tokens".
-- smartCARS tokens: `POST smartcars/token/exchange` issues, from a session of the pilot, the token smartCARS keeps for the pilot, `POST smartcars/token` issues a device's token from a valid token of that pilot, and `POST smartcars/token/revoke` deletes one. The module stores only a hash of each token, at most 20 device tokens per pilot, and a device's token ends after 90 days unused or when the pilot's password changes. See "smartCARS registration and tokens".
-- Signed requests: those four routes accept only requests the smartCARS servers sign for this site's script URL and for the route, checked against the public keys bundled in the module (`smartcars-keys.php`). A request is accepted once.
-- The settings `registration` (off), `tokens` (on), `registrationAirline`, `registrationHub` and `scriptUrl`. See "Settings".
-- The capabilities `smartcars-register` and `smartcars-tokens`. See "Capabilities".
-- The refusal codes `signature_refused`, `invalid_token`, `tokens_disabled`, `token_failed`, `registration_closed`, `registration_unavailable`, `email_registered`, `too_many_registrations` and `registration_failed`. See "Error codes".
-
-**Changed**
-
-- The `Authorization` header of every authenticated route, and the `session` of `pilot/resume` and `pilot/verify`, accept a smartCARS token as well as a session. `pilot/resume` and `pilot/verify` answer a token back as the `session`, never a new session, with an `expiry` 90 days ahead. See "Tokens".
-- The analysis test key (`smartcars-analysis-test-key.pem`) is trusted only on a site whose phpVMS configuration defines `SMARTCARS_DEV_SITE` as `true`, the module's dev site, where 2.0.0 trusted the file wherever it was found. See "Flight analyses".
-- The version folder is `2.1.0`, and `GET /` answers `apiVersion` 2.1.0.
-
-### 2.0.0
-
-Version 2.0.0 hardens the session handling and the bookings, makes bookings follow the website's own rules, and makes filing a flight safe to retry. It also brings what the phpVMS 7 module 2.0 to 2.1 offers: a paged schedule search with arrival search and destinations, lists that are not downloaded again when unchanged, the filing status, a richer filed flight and the score on PIREP lists, and, through a record the module now keeps of each flight in progress, diversions, stored and verified flight analyses and free flights. A smartCARS client needs no change: smartCARS 4 turns the new features on from the capabilities the module lists, and smartCARS 3 sees only the changes listed under "Changed behavior". Tested on phpVMS 5.5.2 with PHP 7.0 and PHP 7.4 and MySQL 5.7; MySQL 5.6 and a live smartCARS session against the module (a diversion, a free flight and a verified analysis from smartCARS 4 among them) are still to be checked. phpVMS 5.5.2 itself does not run on PHP 8 (its own pages stop with the fatal error `Undefined constant "OBJECT"`), so the module was not tested there.
+Version 2.1.0 hardens the session handling and the bookings, makes bookings follow the website's own rules, and makes filing a flight safe to retry. It brings what the phpVMS 7 module 2.0 to 2.1 offers: a paged schedule search with arrival search and destinations, lists that are not downloaded again when unchanged, the filing status, a richer filed flight and the score on PIREP lists, and, through a record the module now keeps of each flight in progress, diversions, stored and verified flight analyses and free flights. It lets pilots signed in to smartCARS join the airline from smartCARS, and lets smartCARS keep a revocable token per device instead of a session, through requests the smartCARS servers sign for this site, only for an airline whose script URL smartCARS lists with `https`. And it can update itself when a new release is published, once the airline switches that on. A smartCARS client needs no change: smartCARS 4 turns the new features on from the capabilities the module lists, and smartCARS 3 sees only the changes listed under "Changed behavior". Tested on phpVMS 5.5.2 with PHP 7.0 and PHP 7.4 and MySQL 5.7; MySQL 5.6, Apache 2.2, a signature image drawn with GD, a live smartCARS session against the module (a diversion, a free flight and a verified analysis from smartCARS 4 among them), a registration and a token round through the smartCARS servers against a live site, and a real update nudge, update and rollback on a shared host are still to be checked. phpVMS 5.5.2 itself does not run on PHP 8 (its own pages stop with the fatal error `Undefined constant "OBJECT"`), so the module was not tested there.
 
 The major version marks the PHP 7.0 floor and the stricter refusals.
 
-**Upgrading**
+**Upgrading** (from 1.0.x)
 
 - PHP 7.0 or later is required (1.0.2 asked for PHP 5.6). MySQL 5.6 or later, as before.
-- Delete the old `1.0.2` folder after copying the new files. See "Upgrading".
+- Copy the new files and delete the old `1.0.2` folder. The version folder is `2.1.0`, and `GET /` answers `apiVersion` 2.1.0. See "Upgrading".
 - The charter prices moved from `flights/charter.php` to `smartcars-config.php`, a copy of `smartcars-config.sample.php` the module makes on first use and that upgrades never overwrite. Copy prices you changed in the old `charter.php` into it. If the module folder is read-only, the sample's prices (10 per passenger, 0.10 per pound) apply until you create `smartcars-config.php` by hand.
 - nginx users deny the version folders and `smartcars-config.php` too (Installation, Step 3); on Apache the module's `.htaccess` does it.
-- The module updates its tables on the first smartCARS request after the upgrade, and creates a new one, `smartCARS3_PirepData`, for the values of the filed flights. Sessions from 1.0.2 keep working until they expire, so pilots stay signed in.
-- `smartcars-config.php` holds the new `aircraftName` setting (see "Settings"). It defaults to `plain`, the name 1.0.2 sent.
+- New settings take the sample's values until you add them to your `smartcars-config.php` (see "Settings"): `aircraftName` `plain` (the name 1.0.2 sent), diversions on, free flights off, registration from smartCARS off, smartCARS tokens on, the registration airline, the registration hub and the script URL empty, and auto-update off.
+- The module updates its tables on the first smartCARS request after the upgrade (schema version 7). It creates `smartCARS3_PirepData` (the values of the filed flights), `smartCARS3_Flights` (the flights in progress), `smartCARS3_FlightAnalyses`, its own bookkeeping tables, and, with the InnoDB engine, `smartCARS3_Tokens`, `smartCARS3_SignedNonces`, `smartCARS3_RegistrationEvents`, `smartCARS3_Housekeeping` and `smartCARS3_AutoUpdate`; `smartCARS3_OngoingFlights` gains the tracking id. Until the InnoDB tables exist, every signed request is refused. Sessions from 1.0.2 keep working until they expire, so pilots stay signed in.
 - On a `mi` or `km` airline, smartCARS now shows distances in nautical miles (see "Units" and "Changed behavior").
-- Two more settings, `diversions` (on) and `freeFlights` (off), take the sample's values until you add them to your `smartcars-config.php` (see "Settings").
-- The tables move to schema version 5 on the first smartCARS request after the upgrade: two new tables, `smartCARS3_Flights` (the flights in progress) and `smartCARS3_FlightAnalyses`, and new columns in `smartCARS3_PirepData` (the tracking id and the planned arrival) and `smartCARS3_OngoingFlights` (the tracking id).
 - Flights in progress at the upgrade are finished by booking as before, but cannot divert, and the analyses of their PIREPs are stored unverified.
 - Flight analyses: check MySQL's `max_allowed_packet` and PHP's `post_max_size` (see "Flight analyses"). Never copy a `smartcars-analysis-test-key.pem` onto the site.
+- Check that the script URL the module derives is the one listed for the airline in smartCARS, and set `scriptUrl` if not (see "The script URL"). Until they match, every signed request is refused, and pilots keep signing in with sessions as before.
+- PHP's OpenSSL extension is needed for registration and tokens (see "Requirements"), and with the Zip extension and a writable module folder for auto-update.
+- No cron is needed: the module cleans its own tables as requests come in.
+- An airline linked in smartCARS with a 1.0.2 session gets no token for it: the pilot signs in to the airline in smartCARS again.
+- This install is a manual copy: 2.1.0 is the first version that can update itself. See "Auto-update" to switch it on.
 
 **Added**
 
@@ -375,6 +439,13 @@ The major version marks the PHP 7.0 floor and the stricter refusals.
 - `POST flights/free/start` and the `freeFlights` setting (off by default, capability `free-flights`): flights with no schedule or booking, filed and paid like charters, with the placeholders `XXXX` and `SC-FREE` (see "Free flights").
 - `POST pireps/analyses` and `POST pireps/analyses/search` (capability `flight-analyses`): the analyses smartCARS sends after a flight are stored per PIREP and read back; signed analyses are verified with the phpVMS 7 module's key when PHP has OpenSSL (capability `verified-analyses`) (see "Flight analyses").
 - The PIREP's `source` and the ACARS `client` name the client and its version: `smartCARS 3`, or `smartCARS <major>` for a `smartCARS/<major>` User-Agent with major 4 or later, followed by the User-Agent's comment in parentheses (1 to 20 letters, digits, spaces, `.`, `-` or `_`, starting with a letter or digit), shortened to fit phpVMS's 25 and 20 characters.
+- Registration from smartCARS: `POST smartcars/register` creates a pilot from the email address and name of a smartCARS account, through phpVMS 5's own registration steps, and answers a session of the new pilot, which smartCARS swaps for a smartCARS token at once. Off until the airline switches it on. See "smartCARS registration and tokens".
+- smartCARS tokens: `POST smartcars/token/exchange` issues, from a session of the pilot, the token smartCARS keeps for the pilot, `POST smartcars/token` issues a device's token from a valid token of that pilot, and `POST smartcars/token/revoke` deletes one. The module stores only a hash of each token, at most 20 device tokens per pilot, and a device's token ends after 90 days unused or when the pilot's password changes. See "smartCARS registration and tokens".
+- Signed requests: those four routes accept only requests the smartCARS servers sign for this site's script URL and for the route, checked against the public keys bundled in the module (`smartcars-keys.php`). A request is accepted once.
+- The settings `registration` (off), `tokens` (on), `registrationAirline`, `registrationHub`, `scriptUrl` and `autoUpdate` (off). See "Settings".
+- The capabilities `smartcars-register`, `smartcars-tokens` and `auto-update`. See "Capabilities".
+- The refusal codes `signature_refused`, `invalid_token`, `tokens_disabled`, `token_failed`, `registration_closed`, `registration_unavailable`, `email_registered`, `too_many_registrations` and `registration_failed`. See "Error codes".
+- Auto-update, off by default: the smartCARS servers nudge the site (`POST auto-update`) when a release of the module is published and once a day, signed with a key checked against the public keys bundled in the module, and the module installs the latest published release from GitHub, checks the site answers with it and rolls back otherwise. Nothing to configure besides the `autoUpdate` setting. See "Auto-update".
 
 **Security**
 
@@ -446,3 +517,4 @@ The refusals below that name a code answer `{ "message": "...", "code": "..." }`
 - `flights/update`, `flights/complete` and `flights/cancel`: `bidID` is optional when `uuid` names one of the pilot's flights; with neither, `400` `invalid_request` "A uuid or a bidID is required"; a `uuid` sent without a `bidID` that the module does not know, or a `uuid` sent with the `bidID` of another booking, answers `404` `no_active_flight` (`flights/cancel`: an unknown `uuid` alone answers `200`); an unknown `uuid` sent with a `bidID` carries on by that booking. `flights/cancel` with a `uuid` cancels only the flight it names. `flights/update` stores positions with the tracking id. `flights/complete` with the `uuid` of a cancelled flight answers `409` `flight_not_in_progress` "This flight is not in progress".
 - `flights/start`: `500` "The flight could not be started" when the flight record cannot be written.
 - `data/airports` and `data/aircraft` never list the free flight placeholders `XXXX` and `SC-FREE`.
+- The `Authorization` header of every authenticated route, and the `session` of `pilot/resume` and `pilot/verify`, accept a smartCARS token as well as a session. `pilot/resume` and `pilot/verify` answer a token back as the `session`, never a new session, with an `expiry` 90 days ahead. See "Tokens".
