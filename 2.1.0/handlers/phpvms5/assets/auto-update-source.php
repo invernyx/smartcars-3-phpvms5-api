@@ -210,7 +210,8 @@ function autoUpdateHttpClient($hasCurl = null, $allowsUrlFopen = null)
 
 /**
  * One GET, following redirects itself so that every address on the way passes $isUrlAllowed (given the
- * address and the number of redirects so far) before it is asked. The body goes to $sinkPath, or into the answer when that is null. TLS is always verified.
+ * address and the number of redirects so far) before it is asked. The body goes to $sinkPath, or into the
+ * answer when that is null. TLS is always verified.
  * $client picks curl or PHP streams; null takes curl where it is installed.
  */
 function autoUpdateHttpGet($url, $accept, $timeoutSec, $maxBytes, $sinkPath, callable $isUrlAllowed, $maxRedirects, $client = null)
