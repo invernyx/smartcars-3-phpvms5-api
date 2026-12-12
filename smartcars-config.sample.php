@@ -16,6 +16,8 @@ return array(
     'registrationAirline' => '',
     // The hub ICAO pilots who join from smartCARS get; empty: the site's only hub.
     'registrationHub' => '',
+    // true: the module installs each new release of itself when smartCARS says one is out; see the README.
+    'autoUpdate' => false,
     // The script URL listed for the airline in smartCARS; empty: derived from SITE_URL and the module's folder.
     'scriptUrl' => '',
     'charter' => array(

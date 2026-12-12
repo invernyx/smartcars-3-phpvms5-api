@@ -4,6 +4,8 @@ set -uo pipefail
 DEV_DIR="$(cd "$(dirname "$0")" && pwd)"
 COMPOSE=(docker compose -f "$DEV_DIR/docker-compose.yml")
 
+"$DEV_DIR/sync-module.sh"
+
 "${COMPOSE[@]}" exec -T web sh -c '
     cd /var/www/html/smartcars || exit 1
     failed=0

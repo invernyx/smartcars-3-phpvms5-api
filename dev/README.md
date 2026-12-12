@@ -13,7 +13,7 @@ It downloads phpVMS into `dev/.phpvms/site/` (gitignored) on the first run, writ
 - phpVMS: `http://localhost:8085/` (`WEB_PORT` changes the port)
 - the module: `http://localhost:8085/smartcars/api/phpvms5/`
 
-The module's `api.php`, `.htaccess`, `smartcars-config.sample.php` and version folder are mounted read-only one by one into `dev/.phpvms/site/smartcars/`, which stays writable: the module's `smartcars-config.php` lives there, out of the repository and the release archive. A new version folder needs its own line in `docker-compose.yml`.
+The module's `api.php`, `.htaccess`, `smartcars-config.sample.php`, `LICENSE`, `README.md` and version folders are copied into `dev/.phpvms/site/smartcars/` by `dev/sync-module.sh`, which `dev/setup.sh` and `dev/check.sh` run first: the site runs the working tree on writable files, as a real site does, so the module can update itself there, and each check run starts from the working tree again, any version folder an update left removed. The module's `smartcars-config.php` lives in that folder too, out of the repository and the release archive. The same folder is also mounted read-only at `/smartcars-readonly/`, a module that cannot write its own files. After editing the module, run `dev/check.sh` or `dev/sync-module.sh` before trying a change by hand.
 
 PHP 7.0 is the default, since it is the oldest version the module supports. Another version: `PHP_VERSION=7.4 dev/setup.sh` (the checks are run on 7.0 and 7.4 before a release; run `dev/setup.sh` again afterwards to go back to 7.0).
 
@@ -87,6 +87,14 @@ Writes `dist/smartcars-phpvms5-api-2.1.0.zip` with `api.php`, `.htaccess`, `smar
 `dev/checks/script-url-check.php` runs the module's derivation of its folder's path under the phpVMS root over nested and linked folders made for the check.
 
 The PHP error log of the site goes to `dev/.phpvms/logs/php-error.log` (set in the `local.config.php` that `dev/setup.sh` writes), which the checks read.
+
+## Update nudges
+
+`dev/checks/auto_update_nudge.sh` sends update nudges signed like smartCARS's. `dev/setup.sh` makes the RSA test key pair on its first run (`dev/make-nudge-test-key.sh`, which needs `openssl`; both halves are gitignored): the `web` container mounts the public half, `dev/nudge-test-key.pem`, as `smartcars/smartcars-nudge-test-key.pem` (and in the read-only copy), which the module trusts besides the bundled keys only where `SMARTCARS_DEV_SITE` is true, logging that it does, and the private half outside the web root, where `dev/checks/sign-nudge.php` (served at `/smartcars-dev/`, dev site only) signs with it for `sign_nudge BODY [offset=SECONDS | timestamp=TEXT]`, which sets `NUDGE_HEADERS` (and `NUDGE_TIMESTAMP`, `NUDGE_SIGNATURE`) for `request POST auto-update "$body" "" "${NUDGE_HEADERS[@]}"`.
+
+`dev/checks/module-verifier-samples/samples.json` holds analyses and a nudge smartCARS's own signing code wrote, with a throwaway key; `dev/checks/module-verifier-samples-check.php` runs them through the module's analysis verifier, which must answer what each expects, and its nudge verifier, which must accept the nudge with that key only and refuse every analysis signature. Write them again from the smartCARS repository with `pnpm -C infra/convex run module-verifier:samples <path>` when the signing rules change, then keep the file ASCII with `jq -ac . <path> > dev/checks/module-verifier-samples/samples.json`.
+
+The `web` image has `ZipArchive`; on PHP 7.0, whose Debian packages no longer verify, it builds zlib from a pinned source for it.
 
 ## Registration
 

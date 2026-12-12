@@ -25,6 +25,16 @@ if [ ! -f "$DEV_DIR/airline-test-private.pem" ] || [ ! -f "$DEV_DIR/airline-test
     "$DEV_DIR/make-airline-test-key.sh"
 fi
 
+if [ ! -f "$DEV_DIR/nudge-test-private.pem" ] || [ ! -f "$DEV_DIR/nudge-test-key.pem" ]; then
+    "$DEV_DIR/make-nudge-test-key.sh"
+fi
+
+# A web container made before the module was copied holds mount points in the module folder, which the copy replaces.
+"${COMPOSE[@]}" rm --stop --force web
+"$DEV_DIR/sync-module.sh"
+# The read-only copy of the module folder cannot get a mount point made inside it.
+touch "$SITE_DIR/smartcars/smartcars-nudge-test-key.pem"
+
 cat > "$SITE_DIR/core/local.config.php" <<'PHP'
 <?php
 Config::Set('DEBUG_MODE', false);

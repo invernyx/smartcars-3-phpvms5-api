@@ -3,6 +3,7 @@ OVERRIDES_FILE=/overrides/overrides.php
 LIVE_SITE_FILE=/overrides/live-site
 MODULE_CONFIG_FILE=/module-root/smartcars-config.php
 SIGNER_URL="${MODULE_URL%/smartcars/*}/smartcars-dev/sign-request.php"
+NUDGE_SIGNER_URL="${MODULE_URL%/smartcars/*}/smartcars-dev/sign-nudge.php"
 SITE_SCRIPT_URL="${MODULE_URL#*://}/"
 LOG_FILE=/logs/php-error.log
 MAIL_FILE=/logs/mail.log
@@ -21,6 +22,9 @@ SIGNED_SIGNATURE=
 SIGNED_NONCE=
 SIGNED_EXPIRES=
 SIGNED_HEADERS=()
+NUDGE_TIMESTAMP=
+NUDGE_SIGNATURE=
+NUDGE_HEADERS=()
 
 check() {
     finish_check
@@ -168,6 +172,22 @@ sign_request() {
     SIGNED_NONCE=$(printf '%s' "$signed" | jq -r '.nonce')
     SIGNED_EXPIRES=$(printf '%s' "$signed" | jq -r '.expires')
     signed_headers
+}
+
+sign_nudge() {
+    local body="$1" override signed
+    shift
+    local args=()
+    for override in "$@"; do
+        args+=(--url-query "$override")
+    done
+    signed=$(curl -s -X POST "${args[@]}" -H 'Content-Type: application/octet-stream' --data-binary "$body" "$NUDGE_SIGNER_URL")
+    if ! NUDGE_SIGNATURE=$(printf '%s' "$signed" | jq -er '.signature' 2>/dev/null); then
+        echo "sign_nudge: $NUDGE_SIGNER_URL answered: $signed" >&2
+        exit 2
+    fi
+    NUDGE_TIMESTAMP=$(printf '%s' "$signed" | jq -r '.timestamp')
+    NUDGE_HEADERS=("X-SmartCARS-Timestamp: $NUDGE_TIMESTAMP" "X-SmartCARS-Signature: $NUDGE_SIGNATURE")
 }
 
 expect_empty_body() {

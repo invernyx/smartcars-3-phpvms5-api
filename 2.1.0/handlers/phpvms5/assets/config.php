@@ -59,6 +59,12 @@ function tokensEnabled()
     return !array_key_exists('tokens', $config) || $config['tokens'] === true;
 }
 
+function autoUpdateEnabled()
+{
+    $config = moduleConfig();
+    return isset($config['autoUpdate']) && $config['autoUpdate'] === true;
+}
+
 function moduleStringSetting($name)
 {
     $config = moduleConfig();

@@ -191,10 +191,13 @@ if (count($requestURL) > 0) {
         'pireps/analyses', 'pireps/analyses/search', 'pireps/details', 'pireps/latest', 'pireps/search',
         'data/aircraft', 'data/airports', 'data/news',
         'smartcars/register', 'smartcars/token', 'smartcars/token/exchange', 'smartcars/token/revoke',
+        'auto-update',
     );
     $openRoutes = array('pilot/login', 'pilot/resume', 'pilot/verify');
     // Requests smartCARS signs, by the purpose their signature names; they carry no session.
     $signedRoutes = array('smartcars/register' => 'register', 'smartcars/token' => 'token', 'smartcars/token/exchange' => 'exchange', 'smartcars/token/revoke' => 'revoke');
+    // smartCARS's update nudge, signed over its raw body in headers of its own; it carries no session either.
+    $isNudgeRoute = $route === 'auto-update';
     if (!in_array($route, $routes, true)) {
         error(404, 'The handler provided could not be found');
     }
@@ -211,23 +214,27 @@ if (count($requestURL) > 0) {
         error(500, 'The smartCARS tables could not be created or updated');
     }
 
-    if (isset($signedRoutes[$route])) {
+    if (isset($signedRoutes[$route]) || $isNudgeRoute) {
         if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
             header('Allow: POST, OPTIONS, HEAD');
             refuse(405, 'Method not allowed', 'invalid_request');
         }
-        require_once($handlerFolder . '/assets/signed-requests.php');
         // The signature covers the raw body: a signed route reads it from $signedBody, never from fields PHP parsed.
         $_POST = array();
         $signedRawBody = null;
-        $signedBody = verifiedSignedBody($database, $signedRoutes[$route], $signedRawBody);
+        if ($isNudgeRoute) {
+            $signedRawBody = (string) file_get_contents('php://input');
+        } else {
+            require_once($handlerFolder . '/assets/signed-requests.php');
+            $signedBody = verifiedSignedBody($database, $signedRoutes[$route], $signedRawBody);
+        }
     } else if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $json = json_decode(file_get_contents('php://input'), true);
         if ($json !== null)
             $_POST = $json;
     }
 
-    if (!isset($signedRoutes[$route]) && !in_array($route, $openRoutes, true)) {
+    if (!isset($signedRoutes[$route]) && !$isNudgeRoute && !in_array($route, $openRoutes, true)) {
         $sessionID = '';
         if (isset($_SERVER['HTTP_AUTHORIZATION']) && stripos($_SERVER['HTTP_AUTHORIZATION'], 'Bearer ') === 0) {
             $sessionID = trim(substr($_SERVER['HTTP_AUTHORIZATION'], 7));

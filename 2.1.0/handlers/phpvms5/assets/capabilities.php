@@ -1,11 +1,13 @@
 <?php
 require_once(__DIR__ . '/config.php');
 require_once(__DIR__ . '/signed-requests.php');
+require_once(__DIR__ . '/auto-update.php');
 
 function routeCapabilityMap()
 {
     return array(
-        '' => array('flight-phases', 'smartcars-register', 'smartcars-tokens'),
+        '' => array('auto-update', 'flight-phases', 'smartcars-register', 'smartcars-tokens'),
+        'auto-update' => array('auto-update'),
         'flights/search/arrivals' => array('arrival-search'),
         'flights/destinations' => array('flight-destinations', 'destination-routes'),
         'flights/divert' => array('divert'),
@@ -20,6 +22,8 @@ function routeCapabilityMap()
 function isCapabilityOn($capability)
 {
     switch ($capability) {
+        case 'auto-update':
+            return canAutoUpdate();
         case 'divert':
             return diversionsEnabled();
         case 'free-flights':

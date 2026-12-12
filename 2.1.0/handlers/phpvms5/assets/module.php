@@ -5,7 +5,7 @@ require_once __DIR__ . '/tokens.php';
 // Schema
 // ---------------------------------------------------------------------------
 
-define('MODULE_SCHEMA_VERSION', 6);
+define('MODULE_SCHEMA_VERSION', 7);
 
 function runModuleStatement(Database $database, $statement, $parameters = array())
 {
@@ -90,6 +90,7 @@ function migrateModuleSchema(Database $database)
         'smartCARS3_SignedNonces' => "nonce CHAR(32) $ascii NOT NULL PRIMARY KEY, keepUntil INT NOT NULL, INDEX signedNoncesKeepUntil (keepUntil)",
         'smartCARS3_RegistrationEvents' => "id INT NOT NULL AUTO_INCREMENT PRIMARY KEY, kind VARCHAR(16) $ascii NOT NULL, createdAt INT NOT NULL, INDEX registrationEventsKind (kind, createdAt)",
         'smartCARS3_Housekeeping' => "name VARCHAR(32) $ascii NOT NULL PRIMARY KEY, ranAt INT NOT NULL",
+        'smartCARS3_AutoUpdate' => "id TINYINT NOT NULL PRIMARY KEY, lastNudgeAt INT NULL, rolledBackVersion VARCHAR(16) $ascii NULL, rolledBackReason VARCHAR(255) NULL, lastResultAt INT NULL, lastResultVersion VARCHAR(16) $ascii NULL, lastResult VARCHAR(255) NULL",
     );
     foreach ($innoDbTables as $table => $definition) {
         if (!runModuleStatement($database, 'CREATE TABLE IF NOT EXISTS ' . $table . ' (' . $definition . ') ENGINE=InnoDB DEFAULT CHARSET=utf8'))

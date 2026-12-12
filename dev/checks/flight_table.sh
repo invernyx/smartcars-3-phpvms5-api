@@ -30,7 +30,7 @@ sql 'ALTER TABLE smartCARS3_OngoingFlights DROP COLUMN uuid'
 sql 'UPDATE smartCARS3_Schema SET version = 4'
 request GET data/news "" "$session"
 expect_status 200
-[ "$(sql 'SELECT MAX(version) FROM smartCARS3_Schema')" = 6 ] || fail "smartCARS3_Schema does not hold 6"
+[ "$(sql 'SELECT MAX(version) FROM smartCARS3_Schema')" = 7 ] || fail "smartCARS3_Schema does not hold 7"
 [ "$(module_columns smartCARS3_Flights)" = uuid,pilotID,bidID,kind,code,flightnum,depicao,arricao,aircraftID,route,cruise,diversion,state,pirepID,createdAt,updatedAt ] || fail "smartCARS3_Flights columns: $(module_columns smartCARS3_Flights)"
 [ "$(module_columns smartCARS3_FlightAnalyses)" = pirepID,pilotID,formatVersion,touchdownRateFpm,landingGrade,flightScore,landingAnalysis,flightScoreData,approachTrail,takeoffAnalysis,takeoffTrail,debrief,signedLandingAnalysis,signedTakeoffAnalysis,landingVerified,takeoffVerified,updatedAt ] || fail "smartCARS3_FlightAnalyses columns: $(module_columns smartCARS3_FlightAnalyses)"
 [ "$(module_columns smartCARS3_PirepData)" = pirepID,pilotID,score,cruiseLevel,blockFuel,zfw,blockOffTime,blockOnTime,blockTime,passengers,cargo,network,simVersion,filedAt,trackingID,plannedArrival ] || fail "smartCARS3_PirepData columns: $(module_columns smartCARS3_PirepData)"
