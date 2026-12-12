@@ -189,7 +189,7 @@ function findSessionPilot(Database $database, $token)
 }
 
 /**
- * A row stored raw by a module before 2.0.0 is accepted unless $isRawAccepted is false: it carries no
+ * A row stored raw by a 1.0.x module is accepted unless $isRawAccepted is false: it carries no
  * saltFingerprint, so a password change would not end what is issued from it.
  */
 function sessionPilot(Database $database, $token, $isRawAccepted = true)

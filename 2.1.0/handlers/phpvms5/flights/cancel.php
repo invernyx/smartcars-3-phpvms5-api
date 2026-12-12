@@ -34,7 +34,7 @@ withFlightLock($database, $flight, function () use ($database, $pilotID, $flight
             if ($isBidGone && filedPirepId($database, $pilotID, $bidID) !== null)
                 refuse(409, 'This flight has already been filed', 'flight_already_filed');
         }
-        // A uuid names one attempt of a booking; a bidID alone cancels the booking's flight, as 2.0.0 did.
+        // A uuid names one attempt of a booking; a bidID alone cancels the booking's flight, as 1.0.x did.
         $isOneAttempt = $bidID === null || $flight['isUuidSent'];
         $isMarked = $isOneAttempt
             ? markFlight($database, $pilotID, $row['uuid'], 'cancelled', null)
@@ -45,7 +45,7 @@ withFlightLock($database, $flight, function () use ($database, $pilotID, $flight
             $database->execute('DELETE FROM smartCARS3_OngoingFlights WHERE pilotID = ? AND uuid = ?', array($pilotID, $row['uuid']));
         else
             $database->execute('DELETE FROM smartCARS3_OngoingFlights WHERE pilotID = ? AND bidID = ?', array($pilotID, $bidID));
-        // A call that sends the bidID keeps 2.0.0's answer for a bid removed without filing.
+        // A call that sends the bidID keeps 1.0.x's answer for a bid removed without filing.
         if ($isBidGone && $flight['isBidSent'])
             refuse(404, 'There is no ongoing flight', 'no_active_flight');
         return;

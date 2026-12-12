@@ -386,6 +386,19 @@ for client in curl streams; do
     done
 done
 
+check "outside the dev site the archive must be one of the module's own release assets"
+answer=$(curl -s "$SOURCE_CHECK_URL?v=$CURRENT&release=$NEXT&dev=0")
+asset_allowed=$(printf '%s' "$answer" | jq -r '.assetAllowed | to_entries | map(select(.value)) | map(.key) | join(" ")')
+[ "$asset_allowed" = "https://github.com/invernyx/smartcars-3-phpvms5-api/releases/download/v$NEXT/smartcars-phpvms5-api-$NEXT.zip" ] || fail "allowed archive addresses: $asset_allowed"
+[ "$(printf '%s' "$answer" | jq -r '.assetAllowed | length')" = 9 ] || fail "the source check asked about $(printf '%s' "$answer" | jq -r '.assetAllowed | length') archive addresses"
+answer=$(curl -s "$SOURCE_CHECK_URL?v=$CURRENT&release=$NEXT&dev=1")
+[ "$(printf '%s' "$answer" | jq -r ".assetAllowed[\"$FAKE_GITHUB_URL/asset/good/$NEXT/a.zip\"]")" = true ] || fail "the fake's archive is not allowed on the dev site"
+
+check "a release whose archive is elsewhere on github.com is refused, nothing written"
+fake_release "v$NEXT" good other-repository-asset
+expect_refused "$NEXT" '^failed: the address is not allowed$'
+[ "$(fake_github_hits asset)" = 0 ] || fail "the fake's archive was asked for"
+
 check "a release that answers another apiVersion is rolled back and remembered"
 restore_module
 reset_auto_update
@@ -521,8 +534,10 @@ done
 touch "$staging/backup/complete"
 chmod -R a+rwX "$MODULE_ROOT/$CURRENT"
 [ "$(served_version "?v=$CURRENT")" = "$CURRENT" ] || fail "the leftover folder does not answer as $CURRENT before the nudge"
+sql "UPDATE smartCARS3_AutoUpdate SET rolledBackVersion = '$NEXT', rolledBackReason = 'interrupted before the health check ended'"
 run_update "v$NEXT"
 expect_result "$NEXT" 'skipped: already installed'
+[ "$(rolled_back)" = '-|-' ] || fail "the installed release is still remembered as rolled back: $(rolled_back)"
 expect_no_leftovers "$NEXT"
 expect_served "$NEXT"
 [ "$(served_version "?v=$CURRENT")" = "$NEXT" ] || fail "?v=$CURRENT still answers $(served_version "?v=$CURRENT")"
@@ -601,6 +616,20 @@ curl -s "$LOCKED_MODULE_URL?do=lock&v=$CURRENT" | jq -e '.isDone' > /dev/null ||
 before=$(curl -s "$LOCKED_MODULE_URL?do=fingerprint")
 [ "$(curl -s "$LOCKED_URL/" | jq -r '.capabilities | index("auto-update") != null')" = false ] || fail "auto-update is listed with a folder that cannot be written"
 body='{"reason":"daily","tag":null}'
+sign_nudge "$body"
+MODULE_URL="$LOCKED_URL" request POST auto-update "$body" "" "${NUDGE_HEADERS[@]}"
+expect_status 200
+expect_json .message 'Auto-update is not supported on this server (not_writable)'
+expect_result - 'unsupported (not_writable)'
+[ "$(fake_github_hits latest)" = 0 ] || fail "GitHub was asked"
+[ "$(curl -s "$LOCKED_MODULE_URL?do=fingerprint")" = "$before" ] || fail "the locked copy of the module changed"
+
+check "a version folder with a folder the web server cannot list: not listed, a nudge answers unsupported, nothing changes"
+reset_auto_update
+curl -s "$LOCKED_MODULE_URL?do=unlock&v=$CURRENT" | jq -e '.isDone' > /dev/null || fail "the folder could not be unlocked"
+curl -s "$LOCKED_MODULE_URL?do=lock&mode=unlistable&v=$CURRENT" | jq -e '.isDone' > /dev/null || fail "the folder could not be made unlistable"
+before=$(curl -s "$LOCKED_MODULE_URL?do=fingerprint")
+[ "$(curl -s "$LOCKED_URL/" | jq -r '.capabilities | index("auto-update") != null')" = false ] || fail "auto-update is listed with a folder that cannot be listed"
 sign_nudge "$body"
 MODULE_URL="$LOCKED_URL" request POST auto-update "$body" "" "${NUDGE_HEADERS[@]}"
 expect_status 200

@@ -17,6 +17,8 @@ define('AUTO_UPDATE_UNSUPPORTED_NOT_WRITABLE', 'not_writable');
 define('AUTO_UPDATE_UNSUPPORTED_NO_HTTP', 'no_http');
 define('AUTO_UPDATE_INTERRUPTED_REASON', 'interrupted before the health check ended');
 define('AUTO_UPDATE_MODE_MASK', 0777);
+// The setgid bit kept: on a host that sets it, files made in the folder later keep the folder's group.
+define('AUTO_UPDATE_FOLDER_MODE_MASK', 02777);
 define('NUDGE_MAX_CLOCK_SKEW_SEC', 300);
 define('NUDGE_COOLDOWN_SEC', 3600);
 define('NUDGE_MAX_TAG_LENGTH', 100);
@@ -96,7 +98,12 @@ function autoUpdateHasUnwritableFolder($folder)
     if (!is_dir($folder) || !is_writable($folder)) {
         return true;
     }
-    foreach (scandir($folder) as $name) {
+    // @: a folder that cannot be listed warns; its contents could not be deleted either.
+    $names = @scandir($folder);
+    if ($names === false) {
+        return true;
+    }
+    foreach ($names as $name) {
         $path = $folder . '/' . $name;
         if ($name !== '.' && $name !== '..' && is_dir($path) && !is_link($path) && autoUpdateHasUnwritableFolder($path)) {
             return true;
@@ -595,7 +602,7 @@ function autoUpdateApplyModes($path, $folderMode, $fileMode)
     $mode = is_dir($path) ? $folderMode : $fileMode;
     if ($mode !== false) {
         // @: a mode that cannot be set warns; the entry then keeps the mode it was unpacked with.
-        @chmod($path, $mode & AUTO_UPDATE_MODE_MASK);
+        @chmod($path, $mode & (is_dir($path) ? AUTO_UPDATE_FOLDER_MODE_MASK : AUTO_UPDATE_MODE_MASK));
     }
     foreach (is_dir($path) ? scandir($path) : array() as $name) {
         if ($name !== '.' && $name !== '..') {
@@ -635,9 +642,6 @@ function autoUpdateHealthUrl()
     return autoUpdateUrlParts($url) === null ? null : $url;
 }
 
-/**
- * What GET / answers: the version it serves as the handler, or the reason it serves none.
- */
 function autoUpdateHealthAnswer($healthUrl)
 {
     $origin = autoUpdateUrlParts($healthUrl);
@@ -713,7 +717,7 @@ function autoUpdateInstall(Database &$database, $root, $installed, array $releas
     $isNewFolderInPlace = false;
     try {
         $archive = $staging . '/release.zip';
-        $answer = autoUpdateHttpGet($release['assetUrl'], 'application/octet-stream', AUTO_UPDATE_DOWNLOAD_TIMEOUT_SEC, AUTO_UPDATE_MAX_ARCHIVE_BYTES, $archive, 'isAutoUpdateSourceUrl', AUTO_UPDATE_MAX_SOURCE_REDIRECTS);
+        $answer = autoUpdateHttpGet($release['assetUrl'], 'application/octet-stream', AUTO_UPDATE_DOWNLOAD_TIMEOUT_SEC, AUTO_UPDATE_MAX_ARCHIVE_BYTES, $archive, 'isAutoUpdateAssetUrl', AUTO_UPDATE_MAX_SOURCE_REDIRECTS);
         if ($answer['status'] !== 200) {
             throw new AutoUpdateFailure('the download answered ' . $answer['status']);
         }
@@ -815,6 +819,11 @@ function runAutoUpdate(Database $database, $tagHint)
             throw new AutoUpdateFailure('version ' . $running . ' was asked to update while ' . $installed . ' is installed');
         }
         autoUpdateCleanLeftovers($root, $installed);
+        // An update cut off after its api.php was in left its release, now the installed one, remembered.
+        $state = autoUpdateRolledBackRelease($database);
+        if ($state['rolledBackVersion'] === $installed) {
+            autoUpdateSaveState($database, array('rolledBackVersion' => null, 'rolledBackReason' => null));
+        }
 
         $release = autoUpdateLatestRelease();
         // GitHub can answer from a cache for a while after a release: a nudge that names another release

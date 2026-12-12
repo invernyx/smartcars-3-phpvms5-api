@@ -162,7 +162,7 @@ if [ "$(sql "SELECT deviceReference FROM smartCARS3_Tokens WHERE tokenHash = '$(
     fail "the device reference is not stored"
 fi
 
-check "exchange from a raw pre-2.0.0 session row is refused: invalid_token"
+check "exchange from a raw 1.0.x session row is refused: invalid_token"
 raw_session="eyJ0eXAiOiJKV1QifQ.$(printf '%s' '{"sub":1,"exp":9999999999}' | base64 | tr -d '=\n').raw"
 sql "INSERT INTO smartCARS3_Sessions (pilotID, sessionID, expiry) VALUES (1, '$raw_session', 9999999999)"
 expect_works "$raw_session"

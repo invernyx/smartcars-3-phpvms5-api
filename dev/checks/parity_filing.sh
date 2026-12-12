@@ -16,7 +16,7 @@ pf_age_pireps() {
     sql "UPDATE phpvms_pireps SET submitdate = submitdate - INTERVAL 1 DAY"
 }
 
-# pf_complete_body BID [JSON merged over the 2.0.0 body]
+# pf_complete_body BID [JSON merged over a body smartCARS 3 sends]
 pf_complete_body() {
     local extra="${2:-}"
     [ -n "$extra" ] || extra='{}'
@@ -24,7 +24,7 @@ pf_complete_body() {
         '{bidID: $bid, aircraft: 1, remainingLoad: 5000, flightTime: 1.25, landingRate: -150, fuelUsed: 3500, route: ["DCT"], flightLog: $log, flightData: $data, comments: ""} + $extra'
 }
 
-# pf_update_body BID [JSON merged over the 2.0.0 body]
+# pf_update_body BID [JSON merged over a body smartCARS 3 sends]
 pf_update_body() {
     local extra="${2:-}"
     [ -n "$extra" ] || extra='{}'

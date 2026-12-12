@@ -302,7 +302,7 @@ expect_status 409
 expect_json .code flight_not_in_progress
 request POST flights/update "$(update_body "{\"bidID\":$bid}")" "$session"
 expect_status 200
-[ "$(sql "SELECT COUNT(*) FROM smartCARS3_OngoingFlights WHERE bidID = $bid AND uuid IS NULL")" = 1 ] || fail "a bid with no open row is not updated as in 2.0.0"
+[ "$(sql "SELECT COUNT(*) FROM smartCARS3_OngoingFlights WHERE bidID = $bid AND uuid IS NULL")" = 1 ] || fail "a bid with no open row is not updated as in 1.0.x"
 sql "DELETE FROM phpvms_bids WHERE bidid = $bid"
 
 check "a flight filed by its bidID alone marks its open rows filed and records the tracking id"
@@ -324,7 +324,7 @@ request POST flights/divert "$(divert_body "$older" KDCA)" "$session"
 expect_status 409
 expect_json .code flight_not_in_progress
 
-check "a cancel that sends the bidID of an unbooked started flight answers no_active_flight as in 2.0.0"
+check "a cancel that sends the bidID of an unbooked started flight answers no_active_flight as in 1.0.x"
 bid=$(book 1 2)
 uuid=$(start_flight "$bid" "$session")
 request POST flights/unbook "{\"bidID\":$bid}" "$session"

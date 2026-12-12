@@ -52,6 +52,22 @@ foreach ($addresses as $address) {
     $allowed[$address] = isAutoUpdateSourceUrl($address);
 }
 
+$assetAddresses = array(
+    'https://github.com/invernyx/smartcars-3-phpvms5-api/releases/download/v' . $release . '/smartcars-phpvms5-api-' . $release . '.zip',
+    'https://github.com/invernyx/other-repository/releases/download/v' . $release . '/smartcars-phpvms5-api-' . $release . '.zip',
+    'https://github.com/invernyx/smartcars-3-phpvms5-api/releases/download/../../../other-repository/a.zip',
+    'https://github.com/invernyx/smartcars-3-phpvms5-api/releases/download/v' . $release . '/..',
+    'https://github.com/invernyx/smartcars-3-phpvms5-api/releases/download/v' . $release . '/a/b.zip',
+    'https://github.com/invernyx/smartcars-3-phpvms5-api/releases/download/v' . $release . '/a.zip?x=y',
+    'http://github.com/invernyx/smartcars-3-phpvms5-api/releases/download/v' . $release . '/a.zip',
+    'https://release-assets.githubusercontent.com/a.zip',
+    $fake . '/asset/good/' . $release . '/a.zip',
+);
+$assetAllowed = array();
+foreach ($assetAddresses as $address) {
+    $assetAllowed[$address] = isAutoUpdateAssetUrl($address);
+}
+
 $fetches = array();
 $asset = '/' . $release . '/smartcars-phpvms5-api-' . $release . '.zip';
 foreach (array('curl', 'streams') as $client) {
@@ -73,4 +89,4 @@ $clients = array(
     'this PHP' => autoUpdateHttpClient(),
 );
 
-echo json_encode(array('releaseUrl' => autoUpdateReleaseUrl(), 'allowed' => $allowed, 'fetches' => $fetches, 'clients' => $clients));
+echo json_encode(array('releaseUrl' => autoUpdateReleaseUrl(), 'allowed' => $allowed, 'assetAllowed' => $assetAllowed, 'fetches' => $fetches, 'clients' => $clients));

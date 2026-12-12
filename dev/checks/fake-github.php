@@ -92,6 +92,9 @@ function answerLatest()
     if ($kind === 'foreign-asset') {
         $assetUrl = str_replace('://' . $_SERVER['HTTP_HOST'] . '/', '://' . OTHER_HOST . '/', $assetUrl);
     }
+    if ($kind === 'other-repository-asset') {
+        $assetUrl = 'https://github.com/invernyx/other-repository/releases/download/' . $release['tag'] . '/' . assetName($version);
+    }
     $assets = array(array('name' => 'notes.txt', 'browser_download_url' => baseUrl() . '/asset/not-zip/' . $version . '/notes.txt'));
     if ($kind !== 'no-asset') {
         $assets[] = array('name' => assetName($version), 'browser_download_url' => $assetUrl);

@@ -5,6 +5,7 @@ require_once __DIR__ . '/signed-requests.php';
 define('AUTO_UPDATE_REPOSITORY', 'invernyx/smartcars-3-phpvms5-api');
 define('AUTO_UPDATE_DEV_SOURCE_CONSTANT', 'SMARTCARS_DEV_RELEASE_SOURCE');
 define('AUTO_UPDATE_ASSET_PREFIX', 'smartcars-phpvms5-api-');
+define('AUTO_UPDATE_ASSET_URL_PREFIX', 'https://github.com/' . AUTO_UPDATE_REPOSITORY . '/releases/download/');
 define('AUTO_UPDATE_USER_AGENT', 'smartcars-phpvms5-api');
 // No leading zero: two spellings of one version would not compare as text.
 define('AUTO_UPDATE_VERSION_PATTERN', '(?:0|[1-9][0-9]{0,3})\\.(?:0|[1-9][0-9]{0,3})\\.(?:0|[1-9][0-9]{0,3})');
@@ -69,6 +70,25 @@ function isAutoUpdateSourceUrl($url)
     }
     $devUrl = autoUpdateDevSourceUrl();
     return $devUrl !== null && autoUpdateUrlParts($devUrl) === $parts;
+}
+
+// The host rule alone would let a release name an archive anywhere on github.com: the first address must be
+// one of the module's own release assets, the redirects from it then follow the host rule.
+function isAutoUpdateAssetUrl($url, $redirects = 0)
+{
+    if ($redirects > 0) {
+        return isAutoUpdateSourceUrl($url);
+    }
+    $devUrl = autoUpdateDevSourceUrl();
+    if ($devUrl !== null && autoUpdateUrlParts($devUrl) === autoUpdateUrlParts($url)) {
+        return true;
+    }
+    $prefixLength = strlen(AUTO_UPDATE_ASSET_URL_PREFIX);
+    if (!is_string($url) || substr($url, 0, $prefixLength) !== AUTO_UPDATE_ASSET_URL_PREFIX || !isAutoUpdateSourceUrl($url)) {
+        return false;
+    }
+    // The tag and the file name: a dot segment would be resolved by the client to another path.
+    return preg_match('/\A(?!\.\.?\/)[A-Za-z0-9._-]+\/(?!\.\.?\z)[A-Za-z0-9._-]+\z/', substr($url, $prefixLength)) === 1;
 }
 
 function autoUpdateRedirectTarget($url, $location)
@@ -179,8 +199,7 @@ function autoUpdateStreamRequest($url, $accept, $timeoutSec, $maxBytes, $sink)
     return array('status' => $status, 'location' => $location);
 }
 
-// The client the updater asks GitHub and the site itself with: curl, else PHP streams, else null. The
-// arguments stand in for what this PHP has.
+// The arguments stand in for what this PHP has.
 function autoUpdateHttpClient($hasCurl = null, $allowsUrlFopen = null)
 {
     if ($hasCurl === null ? function_exists('curl_init') : $hasCurl) {
@@ -190,8 +209,8 @@ function autoUpdateHttpClient($hasCurl = null, $allowsUrlFopen = null)
 }
 
 /**
- * One GET, following redirects itself so that every address on the way passes $isUrlAllowed before it is
- * asked. The body goes to $sinkPath, or into the answer when that is null. TLS is always verified.
+ * One GET, following redirects itself so that every address on the way passes $isUrlAllowed (given the
+ * address and the number of redirects so far) before it is asked. The body goes to $sinkPath, or into the answer when that is null. TLS is always verified.
  * $client picks curl or PHP streams; null takes curl where it is installed.
  */
 function autoUpdateHttpGet($url, $accept, $timeoutSec, $maxBytes, $sinkPath, callable $isUrlAllowed, $maxRedirects, $client = null)
@@ -203,7 +222,7 @@ function autoUpdateHttpGet($url, $accept, $timeoutSec, $maxBytes, $sinkPath, cal
         throw new AutoUpdateFailure('PHP has neither curl nor allow_url_fopen');
     }
     for ($redirects = 0; ; $redirects++) {
-        if (!$isUrlAllowed($url)) {
+        if (!$isUrlAllowed($url, $redirects)) {
             throw new AutoUpdateFailure($redirects === 0 ? 'the address is not allowed' : 'redirected to an address that is not allowed');
         }
         // @: the false it answers is handled.
@@ -246,10 +265,6 @@ function autoUpdateAssetName($version)
     return AUTO_UPDATE_ASSET_PREFIX . $version . '.zip';
 }
 
-/**
- * The latest published release as GitHub tells it: its version and the address of its archive (null when
- * the release has none). Null when no release is published.
- */
 function autoUpdateLatestRelease()
 {
     $answer = autoUpdateHttpGet(autoUpdateReleaseUrl(), 'application/vnd.github+json', AUTO_UPDATE_RELEASE_TIMEOUT_SEC, AUTO_UPDATE_MAX_JSON_BYTES, null, 'isAutoUpdateSourceUrl', AUTO_UPDATE_MAX_SOURCE_REDIRECTS);

@@ -4,7 +4,8 @@
 // checks can show a module with a folder it cannot write (dev/checks/auto_update.sh).
 //
 //   ?do=make         copies the site's module folder there, replacing what was there
-//   ?do=lock&v=X     makes X/handlers/phpvms5/data read-only; ?do=unlock&v=X undoes it
+//   ?do=lock&v=X     makes X/handlers/phpvms5/data read-only (&mode=unlistable: writable but not listable);
+//                    ?do=unlock&v=X undoes it
 //   ?do=fingerprint  a hash of every name, mode and file there
 
 const SOURCE = '/var/www/html/smartcars';
@@ -48,7 +49,8 @@ if ($action === 'make') {
     exit;
 }
 if (($action === 'lock' || $action === 'unlock') && $version !== null && is_dir(TARGET . '/' . $version . LOCKED_FOLDER)) {
-    echo json_encode(array('isDone' => chmod(TARGET . '/' . $version . LOCKED_FOLDER, $action === 'lock' ? 0555 : 0755)));
+    $lockedMode = isset($_GET['mode']) && $_GET['mode'] === 'unlistable' ? 0333 : 0555;
+    echo json_encode(array('isDone' => chmod(TARGET . '/' . $version . LOCKED_FOLDER, $action === 'lock' ? $lockedMode : 0755)));
     exit;
 }
 if ($action === 'fingerprint') {

@@ -70,7 +70,7 @@ This URL will be the "Script URL" option in smartCARS 3 Central when managing yo
 
 Each version's notes under "Changelog" ("Upgrading") list what it needs besides these steps. From 1.0.x, follow those of 2.1.0.
 
-From 2.1.0 on, a site with auto-update on (see "Auto-update") takes these steps by itself for each new release; that version's notes still apply.
+From 2.1.0 on, a site with auto-update on (see "Auto-update") takes these steps by itself for each new release; that version's notes still apply. With auto-update on, set `autoUpdate` to `false` while copying a release by hand, then back.
 
 ## Settings
 
@@ -320,7 +320,7 @@ The update asks GitHub itself (`api.github.com`, over `https` with its certifica
 2. finishes or undoes what an update cut off half way left: a staging folder inside the installed version's folder (the top-level files it had backed up are put back first), and every folder in the module folder named like a version (`<n>.<n>.<n>`) other than the installed one, deleted with all it holds. This runs at every nudge answered `202`, so keep nothing of your own in a folder named like a version;
 3. skips when no release is published, when the release is the installed version or an older one, and when that release was rolled back before (until a newer release is published or the marker is cleared, below);
 4. stops, to try again at the next nudge, when the release has no asset `smartcars-phpvms5-api-<version>.zip`, when the site's script URL is not known (below), or when a folder inside the installed version's folder is not writable;
-5. downloads the asset over `https` only, the certificate verified, following redirects only to `https` hosts under `github.com` or `githubusercontent.com` (at most 5), at most 10 MiB, into a staging folder inside the installed version's folder, which the module's `.htaccess` and the nginx rules of Installation, Step 3 already refuse to web requests. Nothing is written outside the module folder;
+5. downloads the asset over `https` only, the certificate verified, from an address under `https://github.com/invernyx/smartcars-3-phpvms5-api/releases/download/` only, following redirects only to `https` hosts under `github.com` or `githubusercontent.com` (at most 5), at most 10 MiB, into a staging folder inside the installed version's folder, which the module's `.htaccess` and the nginx rules of Installation, Step 3 already refuse to web requests. Nothing is written outside the module folder;
 6. checks the archive before writing a file from it: the five top-level files of a release (`api.php`, `.htaccess`, `LICENSE`, `README.md`, `smartcars-config.sample.php`) and one folder named after the version that holds `handlers/phpvms5/environment.php`, nothing else; no `..`, absolute path, link, `.pem` file or `smartcars-config.php`; at most 2000 entries and 50 MiB unpacked. It then unpacks it, and checks that every PHP file parses and that the new `api.php` serves the new version;
 7. moves the new version folder into place, backs up the top-level files and replaces each with the new one, `api.php` last, each by a rename, so a request never reads half a file; then resets OPcache;
 8. requests `GET <script URL>`; unless it answers `200` JSON with `handler` `phpvms5` and `apiVersion` the new version, it puts the old files back, deletes the new folder and remembers the release as rolled back, with the reason. An answer that still names the old version (cached PHP code) is asked again, 3 times in all, 3 seconds apart, before the rollback; any other failure rolls back at once;
@@ -367,7 +367,7 @@ The updater keeps one row, `id` 1, in `smartCARS3_AutoUpdate` (`SELECT * FROM sm
 
 ### Limits
 
-- A request cut off during an update (a host's own time limit, a restart) is finished or undone by the next nudge: an update cut off before the new `api.php` was in puts the old files back, one cut off after it removes the old version folder.
+- A request cut off during an update (a host's own time limit, a restart) is finished or undone by the next nudge. Cut off before the new `api.php` was in, the old files are put back and the release is remembered as rolled back with the reason "interrupted before the health check ended", so it is skipped until a newer release is published or the marker is cleared. Cut off after it, the new version stays without a health check, and the old version folder is removed at the next nudge. See "Reading the state".
 - A request already running the old version's code when its folder is deleted can fail once.
 - The first install of a version that can update itself, 2.1.0, is a manual copy (see "Upgrading").
 - On the module's dev site only, the module also trusts a nudge test key in a file named `smartcars-nudge-test-key.pem` beside `smartcars-config.php`, read only while phpVMS's configuration defines `SMARTCARS_DEV_SITE` as `true`, and logs that it does. Never copy that file onto a live site, and never define `SMARTCARS_DEV_SITE` there. The release zip never holds one.
@@ -414,7 +414,7 @@ The major version marks the PHP 7.0 floor and the stricter refusals.
 - Flights in progress at the upgrade are finished by booking as before, but cannot divert, and the analyses of their PIREPs are stored unverified.
 - Flight analyses: check MySQL's `max_allowed_packet` and PHP's `post_max_size` (see "Flight analyses"). Never copy a `smartcars-analysis-test-key.pem` onto the site.
 - Check that the script URL the module derives is the one listed for the airline in smartCARS, and set `scriptUrl` if not (see "The script URL"). Until they match, every signed request is refused, and pilots keep signing in with sessions as before.
-- PHP's OpenSSL extension is needed for registration and tokens (see "Requirements"), and with the Zip extension and a writable module folder for auto-update.
+- PHP's OpenSSL extension is needed for registration and tokens (see "Requirements"), and with the Zip extension, curl or `allow_url_fopen`, and a writable module folder for auto-update.
 - No cron is needed: the module cleans its own tables as requests come in.
 - An airline linked in smartCARS with a 1.0.2 session gets no token for it: the pilot signs in to the airline in smartCARS again.
 - This install is a manual copy: 2.1.0 is the first version that can update itself. See "Auto-update" to switch it on.
