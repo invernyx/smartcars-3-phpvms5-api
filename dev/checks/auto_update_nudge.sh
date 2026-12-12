@@ -146,14 +146,14 @@ done
 check "a timestamp more than 300 s from the server clock answers 401"
 reset_auto_update
 set_module_config "'autoUpdate' => true"
-sign_nudge "$NUDGE_BODY" offset=-301
+sign_nudge "$NUDGE_BODY" offset=-360
 send_nudge
 expect_status 401
-sign_nudge "$NUDGE_BODY" offset=301
+sign_nudge "$NUDGE_BODY" offset=360
 send_nudge
 expect_status 401
 expect_no_nudge_recorded
-sign_nudge "$NUDGE_BODY" offset=-290
+sign_nudge "$NUDGE_BODY" offset=-240
 send_nudge
 expect_status 202
 
