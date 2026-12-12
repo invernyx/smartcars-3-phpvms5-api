@@ -35,16 +35,26 @@ $input = json_decode(file_get_contents('php://input'), true);
 if (!is_array($input)) {
     failWith('the body is not a JSON object');
 }
-$isAdded = RegistrationData::addUser(array(
-    'firstname' => $input['firstname'],
-    'lastname' => $input['lastname'],
-    'email' => $input['email'],
-    'password' => 'password',
-    'code' => $input['code'],
-    'location' => '',
-    'hub' => $input['hub'],
-    'confirm' => false,
-));
+try {
+    $isAdded = RegistrationData::addUser(array(
+        'firstname' => $input['firstname'],
+        'lastname' => $input['lastname'],
+        'email' => $input['email'],
+        'password' => 'password',
+        'code' => $input['code'],
+        'location' => '',
+        'hub' => $input['hub'],
+        'confirm' => false,
+    ));
+} catch (Throwable $e) {
+    // The image has no GD: addUser stops at the signature image, after the row the checks compare is written.
+    $pilot = PilotData::getPilotByEmail($input['email']);
+    if (!is_object($pilot)) {
+        failWith('addUser failed: ' . get_class($e));
+    }
+    echo json_encode(array('pilotId' => intval($pilot->pilotid)));
+    exit;
+}
 if ($isAdded !== true) {
     failWith('addUser failed: ' . RegistrationData::$error);
 }

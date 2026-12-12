@@ -16,10 +16,6 @@ if [ ! -f "$SITE_DIR/core/codon.config.php" ]; then
         | tar -xz -C "$SITE_DIR" --strip-components=1
 fi
 
-# The image has no GD, which phpVMS draws a new pilot's signature image with: without the default
-# background it skips the image, as a site without one does, instead of stopping the registration.
-rm -f "$SITE_DIR/lib/signatures/background/background.png"
-
 mkdir -p "$STATE_DIR/overrides" "$STATE_DIR/logs" "$SITE_DIR/smartcars"
 # The web server writes the PHP error log there as another user.
 chmod a+rwx "$STATE_DIR/logs"

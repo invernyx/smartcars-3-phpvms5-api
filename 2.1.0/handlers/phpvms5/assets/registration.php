@@ -40,6 +40,8 @@ define('REGISTRATION_UNAVAILABLE_BUSY', 'busy');
 define('REGISTRATION_UNAVAILABLE_LOCK', 'lock');
 define('REGISTRATION_UNAVAILABLE_ADDON', 'addon');
 define('REGISTRATION_UNAVAILABLE_STATE', 'state');
+define('REGISTRATION_UNAVAILABLE_EMAIL_LENGTH', 'email_length');
+define('REGISTRATION_EMAIL_COLUMN_DEFAULT_BYTES', 100);
 
 define('REGISTRATION_PASSWORD_RANDOM_BYTES', 32);
 define('REGISTRATION_SALT_RANDOM_BYTES', 16);
@@ -143,6 +145,16 @@ function registrationPlacement(Database $database)
         return REGISTRATION_UNAVAILABLE_REQUIRED_FIELDS;
     }
     return array('code' => $airlines[0]['code'], 'hub' => $hubs[0]['icao']);
+}
+
+function pilotEmailWidth(Database $database)
+{
+    $columns = tokenStoreFetch(
+        $database,
+        'SELECT CHARACTER_MAXIMUM_LENGTH AS width FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?',
+        array(dbPrefix . 'pilots', 'email')
+    );
+    return $columns !== array() && intval($columns[0]['width']) > 0 ? intval($columns[0]['width']) : REGISTRATION_EMAIL_COLUMN_DEFAULT_BYTES;
 }
 
 // ---------------------------------------------------------------------------
@@ -293,42 +305,83 @@ function coreConnectionCharset()
  * Inserts the row RegistrationData::addUser would, with parameters: addUser pastes the address and the hub
  * into its SQL unescaped. The password is random and known to nobody; the pilot sets one with phpVMS's
  * password reset. The salt is random too, where addUser takes it from the time of day: phpVMS's
- * confirmation link accepts the pilot that holds it.
+ * confirmation link accepts the pilot that holds it. A row inserted by a call that then fails is deleted.
  */
 function insertRegisteredPilot(Database $database, array $values, $salt)
 {
     $password = md5(bin2hex(random_bytes(REGISTRATION_PASSWORD_RANDOM_BYTES)) . $salt);
     $lastIp = isset($_SERVER['REMOTE_ADDR']) ? substr((string) $_SERVER['REMOTE_ADDR'], 0, REGISTRATION_LAST_IP_MAX_LENGTH) : '';
-    tokenStoreExecute($database, 'SET NAMES ' . coreConnectionCharset(), array());
+    $isInserted = false;
+    $pilotId = 0;
     try {
-        tokenStoreExecute(
-            $database,
-            'INSERT INTO ' . dbPrefix . 'pilots (firstname, lastname, email, code, location, hub, password, salt, confirmed, joindate, lastip) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, NOW(), ?)',
-            array(
-                ucwords($values['firstname']),
-                ucwords($values['lastname']),
-                $values['email'],
-                strtoupper($values['code']),
-                strtoupper($values['location']),
-                $values['hub'],
-                $password,
-                $salt,
-                $lastIp,
-            )
-        );
-        $pilotId = intval($database->getLastInsertID());
-    } finally {
-        tokenStoreExecute($database, 'SET NAMES ' . REGISTRATION_MODULE_CHARSET, array());
-    }
-    if ($pilotId <= 0) {
-        throw new RuntimeException('The new pilot has no id');
+        withPhpvmsWriteSession($database, function () use ($database, $values, $password, $salt, $lastIp, &$isInserted, &$pilotId) {
+            tokenStoreExecute(
+                $database,
+                'INSERT INTO ' . dbPrefix . 'pilots (firstname, lastname, email, code, location, hub, password, salt, confirmed, joindate, lastip) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, NOW(), ?)',
+                array(
+                    ucwords($values['firstname']),
+                    ucwords($values['lastname']),
+                    $values['email'],
+                    strtoupper($values['code']),
+                    strtoupper($values['location']),
+                    $values['hub'],
+                    $password,
+                    $salt,
+                    $lastIp,
+                )
+            );
+            $isInserted = true;
+            $pilotId = intval($database->getLastInsertID());
+        });
+        if ($pilotId <= 0) {
+            throw new RuntimeException('The new pilot has no id');
+        }
+    } catch (Throwable $e) {
+        if ($isInserted) {
+            deleteRegisteredPilot($database, $pilotId, $salt);
+        }
+        throw $e;
     }
     return $pilotId;
 }
 
-function deleteRegisteredPilot(Database $database, $pilotId)
+/**
+ * Runs $write with the module's connection set as phpVMS's registration page writes on a non-strict server:
+ * the character set of phpVMS's own connection (coreConnectionCharset), and no SQL mode, so a name part past
+ * the column's 25 characters is cut and a character latin1 cannot hold is stored as '?', where a strict
+ * server would refuse the pilot on every try. Both are put back afterwards.
+ */
+function withPhpvmsWriteSession(Database $database, callable $write)
+{
+    $modes = tokenStoreFetch($database, 'SELECT @@SESSION.sql_mode AS sqlMode', array());
+    $sqlMode = (string) $modes[0]['sqlMode'];
+    tokenStoreExecute($database, 'SET NAMES ' . coreConnectionCharset(), array());
+    try {
+        tokenStoreExecute($database, "SET SESSION sql_mode = ''", array());
+        try {
+            $write();
+        } finally {
+            tokenStoreExecute($database, 'SET SESSION sql_mode = ?', array($sqlMode));
+        }
+    } finally {
+        tokenStoreExecute($database, 'SET NAMES ' . REGISTRATION_MODULE_CHARSET, array());
+    }
+}
+
+/**
+ * Without the id (the insert answered none), the pilot is found by its salt, which is random and set only on
+ * that row.
+ */
+function deleteRegisteredPilot(Database $database, $pilotId, $salt)
 {
     try {
+        if ($pilotId <= 0) {
+            $rows = tokenStoreFetch($database, 'SELECT pilotid FROM ' . dbPrefix . 'pilots WHERE salt = ?', array($salt));
+            if (count($rows) !== 1) {
+                throw new RuntimeException('The pilot whose registration failed could not be found');
+            }
+            $pilotId = intval($rows[0]['pilotid']);
+        }
         tokenStoreExecute($database, 'DELETE FROM ' . dbPrefix . 'pilots WHERE pilotid = ?', array($pilotId));
     } catch (Throwable $e) {
         error_log('smartCARS registration: a pilot whose registration failed could not be deleted: ' . describeTokenFailure($e));
@@ -349,7 +402,12 @@ function deleteRegisteredPilot(Database $database, $pilotId)
 function runRegistrationCoreSteps($pilotId, array $values, $salt)
 {
     RanksData::CalculateUpdatePilotRank($pilotId);
-    PilotData::generateSignature($pilotId);
+    try {
+        PilotData::generateSignature($pilotId);
+    } catch (Throwable $e) {
+        // Only the signature image is missing (a site without GD): the pilot itself is complete.
+        error_log('smartCARS registration: the signature image was not drawn: ' . describeTokenFailure($e));
+    }
     PilotGroups::addUsertoGroup($pilotId, SettingsData::getSettingValue('DEFAULT_GROUP'));
     RegistrationData::$pilotid = $pilotId;
     RegistrationData::$salt = $salt;
@@ -366,7 +424,8 @@ function runRegistrationCoreSteps($pilotId, array $values, $salt)
         'message' => htmlentities($message),
     ));
 
-    if (Config::Get('PILOT_AUTO_CONFIRM') == true) {
+    $isAutoConfirmed = Config::Get('PILOT_AUTO_CONFIRM') == true;
+    if ($isAutoConfirmed) {
         PilotData::AcceptPilot($pilotId);
         RanksData::CalculatePilotRanks();
     } else {
@@ -381,10 +440,13 @@ function runRegistrationCoreSteps($pilotId, array $values, $salt)
     }
     Util::SendEmail($adminEmail, 'A user has registered', "The user {$values['firstname']} {$values['lastname']} ({$values['email']}) has registered, and is awaiting confirmation.");
 
-    Template::Set('firstname', $values['firstname']);
-    Template::Set('lastname', $values['lastname']);
-    Template::Set('userinfo', $values);
-    Util::SendEmail($values['email'], 'Registration at ' . SITE_NAME, Template::Get('email_registered.tpl', true));
+    // The confirmation email is this same template: a pending pilot gets it once.
+    if ($isAutoConfirmed) {
+        Template::Set('firstname', $values['firstname']);
+        Template::Set('lastname', $values['lastname']);
+        Template::Set('userinfo', $values);
+        Util::SendEmail($values['email'], 'Registration at ' . SITE_NAME, Template::Get('email_registered.tpl', true));
+    }
 
     $feed = new RSSFeed('Latest Pilot Registrations', SITE_URL, 'The latest pilot registrations');
     foreach (PilotData::GetLatestPilots() as $latestPilot) {
@@ -396,6 +458,23 @@ function runRegistrationCoreSteps($pilotId, array $values, $salt)
         );
     }
     $feed->BuildFeed(LIB_PATH . '/rss/latestpilots.rss');
+}
+
+/**
+ * An integrity error with the address taken by now is a registration on the website that won the race (on a
+ * site that made the address unique); any other failure is the registration's own.
+ */
+function afterFailedInsert(Database $database, $email, $failure)
+{
+    $isIntegrityViolation = $failure instanceof PDOException && strpos((string) $failure->getCode(), SIGNED_REQUEST_DUPLICATE_SQLSTATE_CLASS) === 0;
+    try {
+        if ($isIntegrityViolation && isEmailRegistered($database, $email)) {
+            return emailRegistered($database);
+        }
+    } catch (Throwable $e) {
+        return registrationFailed($e);
+    }
+    return registrationFailed($failure);
 }
 
 /**
@@ -438,7 +517,7 @@ function registerPilot(Database $database, array $input, array $placement)
         }
         $pilotId = insertRegisteredPilot($database, $values, $salt);
     } catch (Throwable $e) {
-        return registrationFailed($e);
+        return afterFailedInsert($database, $values['email'], $e);
     }
 
     try {
@@ -448,7 +527,7 @@ function registerPilot(Database $database, array $input, array $placement)
         }
         $session = storeSession($database, $pilots[0], REGISTRATION_SESSION_LIFETIME_SECONDS);
     } catch (Throwable $e) {
-        deleteRegisteredPilot($database, $pilotId);
+        deleteRegisteredPilot($database, $pilotId, $salt);
         return registrationFailed($e);
     }
 
@@ -491,11 +570,16 @@ function answerRegistration(Database $database, array $signedBody, $signedRawBod
             return tooManyRegistrations();
         }
         $placement = registrationPlacement($database);
+        $emailWidth = pilotEmailWidth($database);
     } catch (Throwable $e) {
         return registrationFailed($e);
     }
     if (!is_array($placement)) {
         return registrationUnavailable($placement);
+    }
+    // phpVMS 5 keeps a shorter address than smartCARS accepts: one cut to fit would name another mailbox.
+    if (strlen($input[REGISTRATION_KEY_EMAIL]) > $emailWidth) {
+        return registrationUnavailable(REGISTRATION_UNAVAILABLE_EMAIL_LENGTH);
     }
     return withRegistrationLock($database, function () use ($database, $input, $placement) {
         return registerPilot($database, $input, $placement);

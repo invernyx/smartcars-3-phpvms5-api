@@ -11,16 +11,19 @@ LISTENER_DIR=/site-modules/SmartcarsCheckListener
 EVENTS_FILE=/logs/registration-events.log
 REFUSE_FLAG=/overrides/refuse-registration
 THROW_FLAG=/overrides/fail-registration-complete
+RACE_FLAG=/overrides/race-registration
+ROOT_MYSQL=(mysql --skip-ssl -h db -u root -proot)
 REGISTRATION_LOCK="smartcars_$(printf '%s' phpvms | md5sum | cut -c 1-8)_registration"
 EVENTS_OFFSET=0
 
 remove_listener() {
     rm -rf "$LISTENER_DIR"
-    rm -f "$REFUSE_FLAG" "$THROW_FLAG"
+    rm -f "$REFUSE_FLAG" "$THROW_FLAG" "$RACE_FLAG"
 }
 
 # A phpVMS add-on module for this area only: it records the registration events it receives, refuses
-# registration_precomplete while REFUSE_FLAG exists and throws from registration_complete while THROW_FLAG does.
+# registration_precomplete while REFUSE_FLAG exists, registers the address itself first while RACE_FLAG does (a
+# registration on the website winning the race), and throws from registration_complete while THROW_FLAG does.
 install_listener() {
     remove_listener
     mkdir -p "$LISTENER_DIR"
@@ -41,6 +44,9 @@ class SmartcarsCheckListener extends CodonModule
         if ($eventinfo[0] === 'registration_precomplete' && file_exists('/var/www/overrides/refuse-registration')) {
             $event = new CodonEvent();
             $event->Stop('registration_precomplete');
+        }
+        if ($eventinfo[0] === 'registration_precomplete' && file_exists('/var/www/overrides/race-registration')) {
+            DB::query("INSERT INTO " . TABLE_PREFIX . "pilots (firstname, lastname, email, code, hub, password, salt, confirmed, joindate) VALUES ('Website', 'Pilot', '" . DB::escape($eventinfo[2]['email']) . "', 'VMS', 'KJFK', '', '', 0, NOW())");
         }
         if ($eventinfo[0] === 'registration_complete' && file_exists('/var/www/overrides/fail-registration-complete')) {
             throw new RuntimeException('the check listener failed');
@@ -372,13 +378,13 @@ expect_sql "SELECT g.name FROM phpvms_groupmembers m JOIN phpvms_groups g ON g.g
 expect_sql "SELECT COUNT(*) FROM phpvms_activityfeed WHERE pilotid = $NEW_PILOT AND type = 2 AND refid = $NEW_PILOT" 1
 expect_sql "SELECT COUNT(*) FROM smartCARS3_RegistrationEvents WHERE kind = 'created'" 1
 mail=$(mail_since_mark)
-for expected in 'To: staff@example.com' 'Subject: A user has registered' 'Subject: PHPVMS Registration' 'Subject: Registration at PHPVMS'; do
+for expected in 'To: staff@example.com' 'Subject: A user has registered' 'Subject: PHPVMS Registration'; do
     if ! printf '%s' "$mail" | grep -qF "$expected"; then
         fail "expected an email with: $expected"
     fi
 done
-if [ "$(printf '%s' "$mail" | grep -c '^To: jane.doe@example.com')" != 2 ]; then
-    fail "expected the confirmation and the welcome email to the pilot"
+if [ "$(printf '%s' "$mail" | grep -c '^To: jane.doe@example.com')" != 1 ] || printf '%s' "$mail" | grep -qF 'Subject: Registration at PHPVMS'; then
+    fail "expected the confirmation email alone to the pilot"
 fi
 events=$(events_since_mark)
 expected_post='{"code":"VMS","email":"jane.doe@example.com","firstname":"jane van der","hub":"KJFK","lastname":"Berg","location":""}'
@@ -491,9 +497,64 @@ register_as madonna@example.com 'madonna'
 expect_status 202
 expect_sql "SELECT CONCAT(firstname, '|', lastname) FROM phpvms_pilots WHERE email = 'madonna@example.com'" 'Madonna|'
 
+check "an address longer than phpVMS keeps: registration_unavailable, reason email_length, nothing counted"
+reset_fixtures
+open_registration
+long_label=$(head -c 50 /dev/zero | tr '\0' 'b')
+register_as "a@$long_label.$(head -c 44 /dev/zero | tr '\0' 'c').com" 'Long Address'
+expect_unavailable email_length
+expect_pilot_count "$SEED_PILOTS"
+expect_sql "SELECT COUNT(*) FROM smartCARS3_RegistrationEvents" 0
+register_as "a@$long_label.$(head -c 43 /dev/zero | tr '\0' 'c').com" 'Long Address'
+expect_status 202
+
+check "a name with an apostrophe registers as written"
+register_as conan@example.com "Conan O'Brien"
+expect_status 202
+expect_sql "SELECT CONCAT(firstname, '|', lastname) FROM phpvms_pilots WHERE email = 'conan@example.com'" "Conan|O'Brien"
+
+check "a name part past 25 characters is cut as phpVMS's page stores it"
+register_as long.part@example.com 'abcdefghijklmnopqrstuvwxyzabcd smith'
+expect_status 202
+expect_sql "SELECT CONCAT(firstname, '|', lastname) FROM phpvms_pilots WHERE email = 'long.part@example.com'" 'Abcdefghijklmnopqrstuvwxy|Smith'
+
+check "on a strict server a long name part and a CJK name are stored as on a non-strict one"
+reset_fixtures
+open_registration
+"${ROOT_MYSQL[@]}" -e "SET GLOBAL sql_mode = 'STRICT_TRANS_TABLES'"
+register_as strict.long@example.com 'abcdefghijklmnopqrstuvwxyzabcd smith'
+expect_status 202
+register '{"email":"strict.cjk@example.com","name":"\u5c71\u7530 \u592a\u90ce"}'
+expect_status 202
+"${ROOT_MYSQL[@]}" -e "SET GLOBAL sql_mode = ''"
+expect_sql "SELECT CONCAT(firstname, '|', lastname) FROM phpvms_pilots WHERE email = 'strict.long@example.com'" 'Abcdefghijklmnopqrstuvwxy|Smith'
+expect_sql "SELECT CONCAT(firstname, '|', lastname) FROM phpvms_pilots WHERE email = 'strict.cjk@example.com'" '??|??'
+expect_no_log "$FAILED_LOG"
+
+check "an address registered on the website between the lookup and the insert: email_registered"
+reset_fixtures
+open_registration
+create_module_tables
+sql "ALTER TABLE phpvms_pilots ADD UNIQUE INDEX smartcarsCheckEmail (email)"
+touch "$RACE_FLAG"
+register_as raced@example.com 'Raced Pilot'
+rm -f "$RACE_FLAG"
+expect_refusal 409 email_registered
+expect_sql "SELECT CONCAT(COUNT(*), ' ', MIN(firstname)) FROM phpvms_pilots WHERE email = 'raced@example.com'" '1 Website'
+sql "ALTER TABLE phpvms_pilots DROP INDEX smartcarsCheckEmail"
+
+check "an integrity error that is not about the address: registration_failed, no pilot"
+sql "CREATE TRIGGER smartcars_check_refuse_pilot_insert BEFORE INSERT ON phpvms_pilots FOR EACH ROW SIGNAL SQLSTATE '23000' SET MESSAGE_TEXT = 'refused by the check'"
+register_as refused@example.com 'Refused Pilot'
+sql "DROP TRIGGER smartcars_check_refuse_pilot_insert"
+expect_refusal 500 registration_failed
+expect_log "${FAILED_LOG}PDOException SQLSTATE 23000"
+expect_sql "SELECT COUNT(*) FROM phpvms_pilots WHERE email = 'refused@example.com'" 0
+
 check "two registrations of one address at once: one created, one email_registered, one pilot"
 reset_fixtures
 open_registration
+create_module_tables
 body=$(jq -nc '{email: "twice@example.com", name: "Twice Pilot"}')
 for run in 1 2; do
     sign_request register "$body"
