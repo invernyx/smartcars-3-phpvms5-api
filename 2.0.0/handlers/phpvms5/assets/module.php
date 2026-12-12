@@ -92,6 +92,8 @@ function migrateModuleSchema(Database $database)
 
     if (!addModuleColumn($database, 'smartCARS3_PirepData', 'trackingID', 'VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL'))
         return false;
+    if (!addModuleIndex($database, 'smartCARS3_PirepData', 'pirepDataTrackingId', 'trackingID'))
+        return false;
     if (!addModuleColumn($database, 'smartCARS3_PirepData', 'plannedArrival', 'VARCHAR(4) NULL'))
         return false;
     // A booked flight's positions are found by its bid; a free flight's (bid 0) by its uuid.

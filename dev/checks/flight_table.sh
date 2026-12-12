@@ -36,6 +36,7 @@ expect_status 200
 [ "$(module_columns smartCARS3_PirepData)" = pirepID,pilotID,score,cruiseLevel,blockFuel,zfw,blockOffTime,blockOnTime,blockTime,passengers,cargo,network,simVersion,filedAt,trackingID,plannedArrival ] || fail "smartCARS3_PirepData columns: $(module_columns smartCARS3_PirepData)"
 [ "$(sql "SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'smartCARS3_OngoingFlights' AND COLUMN_NAME = 'uuid' AND IS_NULLABLE = 'YES'")" = 1 ] || fail "smartCARS3_OngoingFlights has no nullable uuid column"
 [ "$(sql "SELECT GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'smartCARS3_Flights' AND INDEX_NAME = 'flightPilotState'")" = pilotID,state ] || fail "smartCARS3_Flights has no (pilotID, state) index"
+[ "$(sql "SELECT GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'smartCARS3_PirepData' AND INDEX_NAME = 'pirepDataTrackingId'")" = trackingID ] || fail "smartCARS3_PirepData has no trackingID index"
 
 check "flights/start answers the tracking id of a new open booked flight row"
 session=$(login 1 password)
