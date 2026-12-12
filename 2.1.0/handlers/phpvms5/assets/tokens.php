@@ -95,8 +95,10 @@ function tokenPilot(Database $database, $token)
         return null;
     // Read before the setting: with the database down this throws, where an off switch would sign the device out.
     $rows = tokenStoreFetch($database, 'SELECT pilotID, isLink, saltFingerprint, createdAt, lastUsedAt FROM ' . TOKEN_TABLE . ' WHERE tokenHash = ?', array(tokenHash($token)));
+    if ($rows === array())
+        return null;
     cleanIdleTokens($database);
-    if ($rows === array() || !tokensEnabled())
+    if (!tokensEnabled())
         return null;
     $row = $rows[0];
     $now = time();
@@ -139,15 +141,19 @@ function issueToken(Database $database, array $pilot, $deviceReference, $isLink)
     try {
         if ($deviceReference !== null)
             tokenStoreExecute($database, 'DELETE FROM ' . TOKEN_TABLE . ' WHERE pilotID = ? AND deviceReference = ?', array($pilotId, $deviceReference));
+        // Trimmed before the insert, so the token answered is never the one the cap removes, whatever the
+        // other rows' createdAt says. The link token is neither counted nor removed: without it smartCARS
+        // could issue no token for the pilot's next device.
+        if (!$isLink) {
+            $deviceTokens = tokenStoreFetch($database, 'SELECT tokenHash FROM ' . TOKEN_TABLE . ' WHERE pilotID = ? AND isLink = 0 ORDER BY createdAt DESC, tokenHash DESC', array($pilotId));
+            foreach (array_slice($deviceTokens, TOKEN_MAX_DEVICE_TOKENS - 1) as $excess)
+                tokenStoreExecute($database, 'DELETE FROM ' . TOKEN_TABLE . ' WHERE tokenHash = ?', array($excess['tokenHash']));
+        }
         tokenStoreExecute(
             $database,
             'INSERT INTO ' . TOKEN_TABLE . ' (tokenHash, pilotID, deviceReference, isLink, saltFingerprint, createdAt) VALUES (?, ?, ?, ?, ?, ?)',
             array(tokenHash($token), $pilotId, $deviceReference === null ? '' : $deviceReference, $isLink ? 1 : 0, saltFingerprint($pilot), time())
         );
-        // The link token is neither counted nor removed: without it smartCARS could issue no token for the pilot's next device.
-        $deviceTokens = tokenStoreFetch($database, 'SELECT tokenHash FROM ' . TOKEN_TABLE . ' WHERE pilotID = ? AND isLink = 0 ORDER BY createdAt DESC, tokenHash DESC', array($pilotId));
-        foreach (array_slice($deviceTokens, TOKEN_MAX_DEVICE_TOKENS) as $excess)
-            tokenStoreExecute($database, 'DELETE FROM ' . TOKEN_TABLE . ' WHERE tokenHash = ?', array($excess['tokenHash']));
     } finally {
         try {
             $database->fetch('SELECT RELEASE_LOCK(?)', array($lockName));

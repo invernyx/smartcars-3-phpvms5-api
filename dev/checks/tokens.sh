@@ -106,6 +106,14 @@ link_token_for() {
     answered_token
 }
 
+book_flight() {
+    sql "INSERT INTO phpvms_bids (pilotid, routeid, dateadded) VALUES ($1, $2, NOW()); SELECT LAST_INSERT_ID();"
+}
+
+update_body() {
+    jq -nc --argjson bid "$1" '{bidID: $bid, timeRemaining: 0.5, latitude: 42.36, longitude: -71.0, heading: 45, altitude: 1200, groundSpeed: 140, distanceRemaining: 5, route: ["DCT"], phase: "approach", network: "offline", aircraft: 1}'
+}
+
 run_housekeeping() {
     sql "DELETE FROM smartCARS3_Housekeeping"
 }
@@ -127,6 +135,17 @@ if [ "$(sql "SELECT CONCAT(pilotID, ':', isLink, ':', deviceReference, ':', salt
 fi
 if [ "$(sql "SELECT COUNT(*) FROM smartCARS3_Tokens WHERE tokenHash = '$link'")" != 0 ]; then
     fail "the token is stored in clear"
+fi
+
+check "an unknown token costs no housekeeping"
+sql "UPDATE smartCARS3_Housekeeping SET ranAt = 1"
+expect_refused "$UNKNOWN_TOKEN"
+if [ "$(sql "SELECT ranAt FROM smartCARS3_Housekeeping")" != 1 ]; then
+    fail "an unknown token ran the housekeeping"
+fi
+expect_works "$link"
+if [ "$(sql "SELECT ranAt >= $NOW FROM smartCARS3_Housekeeping")" != 1 ]; then
+    fail "a known token did not run the due housekeeping"
 fi
 
 check "a token works wherever a session is"
@@ -213,6 +232,19 @@ expect_refused "$first"
 expect_works "$newest"
 expect_works "$link"
 
+check "the token just issued survives the cap even when the kept ones look newer"
+sql "UPDATE smartCARS3_Tokens SET createdAt = $((NOW + 3600)) WHERE pilotID = 1 AND isLink = 0"
+issue_for "$link" device-21
+expect_status 200
+future_issued=$(answered_token)
+expect_works "$future_issued"
+if [ "$(sql "SELECT COUNT(*) FROM smartCARS3_Tokens WHERE pilotID = 1 AND isLink = 0")" != 20 ]; then
+    fail "the device tokens are not capped at 20"
+fi
+sql "UPDATE smartCARS3_Tokens SET createdAt = $NOW WHERE pilotID = 1 AND isLink = 0"
+issue_for "$link" device-20
+newest=$(answered_token)
+
 check "another pilot's tokens are not counted against the cap"
 second_link=$(link_token_for 7)
 issue_for "$second_link" device-0
@@ -235,14 +267,28 @@ revoke "$UNKNOWN_TOKEN"
 expect_status 204
 
 check "a token after revoke, mid-flight: flights/update refuses it at the next request"
+flight_bid=$(book_flight 1 1)
 flight_token=$(link_token_for 1)
-request POST flights/update '{}' "$flight_token"
-if [ "$STATUS" = 401 ]; then
-    fail "the token was refused before the revoke"
-fi
+request POST flights/update "$(update_body "$flight_bid")" "$flight_token"
+expect_status 200
 revoke "$flight_token"
-request POST flights/update '{}' "$flight_token"
+request POST flights/update "$(update_body "$flight_bid")" "$flight_token"
 expect_status 401
+expect_json .message 'The session provided is not valid'
+
+check "a token after a password change, mid-flight: flights/update refuses it at the next request"
+flight_token=$(link_token_for 1)
+issue_for "$flight_token" cockpit
+cockpit=$(answered_token)
+request POST flights/update "$(update_body "$flight_bid")" "$cockpit"
+expect_status 200
+sql "UPDATE phpvms_pilots SET password = MD5(CONCAT('newpassword', 'newsalt')), salt = 'newsalt' WHERE pilotid = 1"
+request POST flights/update "$(update_body "$flight_bid")" "$cockpit"
+expect_status 401
+expect_json .message 'The session provided is not valid'
+request POST flights/update "$(update_body "$flight_bid")" "$flight_token"
+expect_status 401
+restore_pilot 1
 
 check "a password change ends every token of the pilot"
 restore_pilot 1
