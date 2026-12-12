@@ -30,6 +30,9 @@ services:
         condition: service_healthy
     ports:
       - "127.0.0.1:${WEB_PORT:-8085}:80"
+    # A module folder on the container's own file system, where a folder's mode binds the web server (dev/checks/locked-module.php).
+    tmpfs:
+      - /var/www/html/smartcars-locked:mode=1777
     volumes:
       - ./.phpvms/site:/var/www/html
       # The module's files are a copy dev/sync-module.sh writes (setup.sh and check.sh run it), writable as on a real site.
@@ -51,6 +54,7 @@ services:
       - ./checks/fake-github.php:/var/www/html/smartcars-dev/fake-github.php:ro
       - ./checks/auto-update-source-check.php:/var/www/html/smartcars-dev/auto-update-source-check.php:ro
       - ./.phpvms/releases:/var/www/releases:ro
+      - ./checks/locked-module.php:/var/www/html/smartcars-dev/locked-module.php:ro
       - ./checks/sign-request.php:/var/www/html/smartcars-dev/sign-request.php:ro
       - ./checks/airline-samples-check.php:/var/www/html/smartcars-dev/airline-samples-check.php:ro
       - ./checks/script-url-check.php:/var/www/html/smartcars-dev/script-url-check.php:ro

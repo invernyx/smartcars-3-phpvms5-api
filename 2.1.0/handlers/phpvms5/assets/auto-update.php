@@ -3,6 +3,7 @@ require_once __DIR__ . '/config.php';
 require_once __DIR__ . '/analyses.php';
 require_once __DIR__ . '/locks.php';
 require_once __DIR__ . '/signed-requests.php';
+require_once __DIR__ . '/auto-update-source.php';
 
 define('AUTO_UPDATE_TABLE', 'smartCARS3_AutoUpdate');
 define('AUTO_UPDATE_ROW_ID', 1);
@@ -13,25 +14,19 @@ define('AUTO_UPDATE_TEXT_MAX_LENGTH', 255);
 define('AUTO_UPDATE_UNSUPPORTED_OPENSSL', 'openssl');
 define('AUTO_UPDATE_UNSUPPORTED_ZIP', 'zip');
 define('AUTO_UPDATE_UNSUPPORTED_NOT_WRITABLE', 'not_writable');
+define('AUTO_UPDATE_UNSUPPORTED_NO_HTTP', 'no_http');
+define('AUTO_UPDATE_INTERRUPTED_REASON', 'interrupted before the health check ended');
+define('AUTO_UPDATE_MODE_MASK', 0777);
 define('NUDGE_MAX_CLOCK_SKEW_SEC', 300);
 define('NUDGE_COOLDOWN_SEC', 3600);
 define('NUDGE_MAX_TAG_LENGTH', 100);
 define('NUDGE_TEST_KEY_FILE', 'smartcars-nudge-test-key.pem');
 const AUTO_UPDATE_TOP_LEVEL_FILES = array('api.php', '.htaccess', 'LICENSE', 'README.md', 'smartcars-config.sample.php');
-define('AUTO_UPDATE_REPOSITORY', 'invernyx/smartcars-3-phpvms5-api');
-define('AUTO_UPDATE_DEV_SOURCE_CONSTANT', 'SMARTCARS_DEV_RELEASE_SOURCE');
-define('AUTO_UPDATE_ASSET_PREFIX', 'smartcars-phpvms5-api-');
-define('AUTO_UPDATE_USER_AGENT', 'smartcars-phpvms5-api');
 define('AUTO_UPDATE_HANDLER', 'phpvms5');
-define('AUTO_UPDATE_VERSION_PATTERN', '[0-9]{1,4}\\.[0-9]{1,4}\\.[0-9]{1,4}');
 define('AUTO_UPDATE_MAX_ARCHIVE_BYTES', 10485760);
 define('AUTO_UPDATE_MAX_UNPACKED_BYTES', 52428800);
 define('AUTO_UPDATE_MAX_ENTRIES', 2000);
-define('AUTO_UPDATE_MAX_JSON_BYTES', 1048576);
-define('AUTO_UPDATE_MAX_SOURCE_REDIRECTS', 5);
 define('AUTO_UPDATE_MAX_HEALTH_REDIRECTS', 3);
-define('AUTO_UPDATE_CONNECT_TIMEOUT_SEC', 10);
-define('AUTO_UPDATE_RELEASE_TIMEOUT_SEC', 10);
 define('AUTO_UPDATE_DOWNLOAD_TIMEOUT_SEC', 60);
 define('AUTO_UPDATE_HEALTH_TIMEOUT_SEC', 10);
 define('AUTO_UPDATE_HEALTH_ATTEMPTS', 3);
@@ -39,19 +34,9 @@ define('AUTO_UPDATE_HEALTH_RETRY_SEC', 3);
 define('AUTO_UPDATE_STALE_RETRY_SEC', 5);
 define('AUTO_UPDATE_STAGING_PREFIX', '.update-');
 define('AUTO_UPDATE_BACKUP_COMPLETE_FILE', 'complete');
-define('AUTO_UPDATE_COPY_CHUNK_BYTES', 65536);
 define('AUTO_UPDATE_UNIX_FILE_TYPE_MASK', 0170000);
 define('AUTO_UPDATE_UNIX_REGULAR_FILE', 0100000);
 define('AUTO_UPDATE_UNIX_FOLDER', 0040000);
-const AUTO_UPDATE_REDIRECT_STATUSES = array(301, 302, 303, 307, 308);
-const AUTO_UPDATE_SOURCE_DOMAINS = array('github.com', 'githubusercontent.com');
-
-/**
- * A reason the update stopped, safe to record and to log: it never holds an address, a header or a body.
- */
-class AutoUpdateFailure extends RuntimeException
-{
-}
 
 function moduleRootFolder()
 {
@@ -82,9 +67,12 @@ function autoUpdateUnsupportedReason()
     if (!class_exists('ZipArchive')) {
         return AUTO_UPDATE_UNSUPPORTED_ZIP;
     }
+    if (autoUpdateHttpClient() === null) {
+        return AUTO_UPDATE_UNSUPPORTED_NO_HTTP;
+    }
     $root = moduleRootFolder();
     $version = installedModuleVersion();
-    $paths = array($root, $root . '/' . ($version === null ? basename(dirname(__DIR__, 3)) : $version));
+    $paths = array($root);
     foreach (AUTO_UPDATE_TOP_LEVEL_FILES as $file) {
         if (file_exists($root . '/' . $file)) {
             $paths[] = $root . '/' . $file;
@@ -95,7 +83,26 @@ function autoUpdateUnsupportedReason()
             return AUTO_UPDATE_UNSUPPORTED_NOT_WRITABLE;
         }
     }
+    if (autoUpdateHasUnwritableFolder($root . '/' . ($version === null ? basename(dirname(__DIR__, 3)) : $version))) {
+        return AUTO_UPDATE_UNSUPPORTED_NOT_WRITABLE;
+    }
     return null;
+}
+
+// An update ends by deleting the old version folder with all it holds: one folder in it the web server
+// cannot write would keep its files, and the old version reachable, for good.
+function autoUpdateHasUnwritableFolder($folder)
+{
+    if (!is_dir($folder) || !is_writable($folder)) {
+        return true;
+    }
+    foreach (scandir($folder) as $name) {
+        $path = $folder . '/' . $name;
+        if ($name !== '.' && $name !== '..' && is_dir($path) && !is_link($path) && autoUpdateHasUnwritableFolder($path)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 function canAutoUpdate()
@@ -247,17 +254,21 @@ function answerNudgeAndDetach()
 }
 
 /**
- * Runs the work on the request's connection, and once more on a new one when that fails: a host can close
- * a connection left idle during the download (wait_timeout), and the result must still be written.
+ * Runs the work on the request's connection, or on a new one when that one no longer answers: a host can
+ * close a connection left idle during the download (wait_timeout), and the result must still be written.
  */
 function autoUpdateOnLiveConnection(Database &$database, callable $work)
 {
     try {
-        return $work($database);
+        // @: a closed connection warns as well as throws; it is replaced below.
+        $isAlive = @$database->fetch('SELECT 1') !== null;
     } catch (Throwable $e) {
-        $database = new Database(dbName, dbHost, dbUsername, dbPassword);
-        return $work($database);
+        $isAlive = false;
     }
+    if (!$isAlive) {
+        $database = new Database(dbName, dbHost, dbUsername, dbPassword);
+    }
+    return $work($database);
 }
 
 function autoUpdateSaveState(Database &$database, array $values)
@@ -292,253 +303,6 @@ function autoUpdateRolledBackRelease(Database &$database)
         return autoUpdateFetch($connection, 'SELECT rolledBackVersion, rolledBackReason FROM ' . AUTO_UPDATE_TABLE . ' WHERE id = ?', array(AUTO_UPDATE_ROW_ID));
     });
     return $rows === array() ? array('rolledBackVersion' => null, 'rolledBackReason' => null) : $rows[0];
-}
-
-/**
- * The scheme, host and port of an http or https address, null for anything else. Stricter than a browser:
- * an address two readers could take differently (user info, a backslash, a host that is not a plain name)
- * has no parts, so it is never fetched.
- */
-function autoUpdateUrlParts($url)
-{
-    if (!is_string($url) || preg_match('/\A(https?):\/\/([A-Za-z0-9._-]+)(?::([0-9]{1,5}))?(?:[\/?#][\x21-\x7e]*)?\z/', $url, $match) !== 1) {
-        return null;
-    }
-    $port = isset($match[3]) && $match[3] !== '' ? intval($match[3]) : ($match[1] === 'https' ? 443 : 80);
-    return array('scheme' => $match[1], 'host' => lowerAscii($match[2]), 'port' => $port);
-}
-
-// Only the dev site's local.config.php (dev/setup.sh) defines the constant, and only a dev site honours it:
-// everywhere else the releases come from GitHub and nothing a site holds can name another source.
-function autoUpdateDevSourceUrl()
-{
-    if (!isDevSite() || !defined(AUTO_UPDATE_DEV_SOURCE_CONSTANT)) {
-        return null;
-    }
-    $url = constant(AUTO_UPDATE_DEV_SOURCE_CONSTANT);
-    return autoUpdateUrlParts($url) === null ? null : $url;
-}
-
-function autoUpdateReleaseUrl()
-{
-    $devUrl = autoUpdateDevSourceUrl();
-    return $devUrl !== null ? $devUrl : 'https://api.github.com/repos/' . AUTO_UPDATE_REPOSITORY . '/releases/latest';
-}
-
-function isAutoUpdateSourceUrl($url)
-{
-    $parts = autoUpdateUrlParts($url);
-    if ($parts === null) {
-        return false;
-    }
-    if ($parts['scheme'] === 'https' && $parts['port'] === 443) {
-        foreach (AUTO_UPDATE_SOURCE_DOMAINS as $domain) {
-            if ($parts['host'] === $domain || substr($parts['host'], -strlen($domain) - 1) === '.' . $domain) {
-                return true;
-            }
-        }
-    }
-    $devUrl = autoUpdateDevSourceUrl();
-    return $devUrl !== null && autoUpdateUrlParts($devUrl) === $parts;
-}
-
-function autoUpdateRedirectTarget($url, $location)
-{
-    if (preg_match('/\Ahttps?:\/\//', $location) === 1) {
-        return $location;
-    }
-    if (preg_match('/\A\/(?!\/)/', $location) === 1 && preg_match('/\Ahttps?:\/\/[^\/?#]+/', $url, $origin) === 1) {
-        return $origin[0] . $location;
-    }
-    return null;
-}
-
-function autoUpdateCurlRequest($url, $accept, $timeoutSec, $maxBytes, $sink)
-{
-    $location = null;
-    $received = 0;
-    $isTooLarge = false;
-    $curl = curl_init();
-    curl_setopt_array($curl, array(
-        CURLOPT_URL => $url,
-        CURLOPT_HTTPHEADER => array('Accept: ' . $accept),
-        CURLOPT_USERAGENT => AUTO_UPDATE_USER_AGENT,
-        CURLOPT_FOLLOWLOCATION => false,
-        CURLOPT_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
-        CURLOPT_SSL_VERIFYPEER => true,
-        CURLOPT_SSL_VERIFYHOST => 2,
-        CURLOPT_CONNECTTIMEOUT => min(AUTO_UPDATE_CONNECT_TIMEOUT_SEC, $timeoutSec),
-        CURLOPT_TIMEOUT => $timeoutSec,
-        CURLOPT_NOSIGNAL => true,
-        CURLOPT_HEADERFUNCTION => function ($curl, $line) use (&$location) {
-            if (preg_match('/\ALocation:\s*(.*?)\s*\z/i', $line, $match) === 1) {
-                $location = $match[1];
-            }
-            return strlen($line);
-        },
-        CURLOPT_WRITEFUNCTION => function ($curl, $chunk) use ($sink, $maxBytes, &$received, &$isTooLarge) {
-            $received += strlen($chunk);
-            if ($received > $maxBytes) {
-                $isTooLarge = true;
-                return 0;
-            }
-            return fwrite($sink, $chunk);
-        },
-    ));
-    $isDone = curl_exec($curl);
-    $errorNumber = curl_errno($curl);
-    $status = intval(curl_getinfo($curl, CURLINFO_HTTP_CODE));
-    curl_close($curl);
-    if ($isTooLarge) {
-        throw new AutoUpdateFailure('the answer is larger than ' . $maxBytes . ' bytes');
-    }
-    if ($isDone === false) {
-        // The number only: curl's message can name the address.
-        throw new AutoUpdateFailure('the request failed (curl error ' . $errorNumber . ')');
-    }
-    return array('status' => $status, 'location' => $location);
-}
-
-function autoUpdateStreamRequest($url, $accept, $timeoutSec, $maxBytes, $sink)
-{
-    $context = stream_context_create(array(
-        'http' => array(
-            'method' => 'GET',
-            'header' => 'Accept: ' . $accept . "\r\nUser-Agent: " . AUTO_UPDATE_USER_AGENT . "\r\nConnection: close\r\n",
-            'timeout' => $timeoutSec,
-            'follow_location' => 0,
-            'ignore_errors' => true,
-        ),
-        'ssl' => array('verify_peer' => true, 'verify_peer_name' => true, 'allow_self_signed' => false),
-    ));
-    // @: a failed connection warns with the address in its text; the false it answers is handled.
-    $source = @fopen($url, 'rb', false, $context);
-    if ($source === false) {
-        throw new AutoUpdateFailure('the request failed');
-    }
-    try {
-        $status = 0;
-        $location = null;
-        $meta = stream_get_meta_data($source);
-        foreach (isset($meta['wrapper_data']) && is_array($meta['wrapper_data']) ? $meta['wrapper_data'] : array() as $line) {
-            if (preg_match('/\AHTTP\/[0-9.]+\s+([0-9]{3})/', $line, $match) === 1) {
-                $status = intval($match[1]);
-                $location = null;
-            } else if (preg_match('/\ALocation:\s*(.*?)\s*\z/i', $line, $match) === 1) {
-                $location = $match[1];
-            }
-        }
-        $deadline = microtime(true) + $timeoutSec;
-        $received = 0;
-        while (!feof($source)) {
-            $chunk = fread($source, AUTO_UPDATE_COPY_CHUNK_BYTES);
-            $meta = stream_get_meta_data($source);
-            if ($chunk === false || !empty($meta['timed_out']) || microtime(true) > $deadline) {
-                throw new AutoUpdateFailure('the request failed');
-            }
-            $received += strlen($chunk);
-            if ($received > $maxBytes) {
-                throw new AutoUpdateFailure('the answer is larger than ' . $maxBytes . ' bytes');
-            }
-            if (fwrite($sink, $chunk) !== strlen($chunk)) {
-                throw new AutoUpdateFailure('the answer could not be written');
-            }
-        }
-    } finally {
-        fclose($source);
-    }
-    return array('status' => $status, 'location' => $location);
-}
-
-/**
- * One GET, following redirects itself so that every address on the way passes $isUrlAllowed before it is
- * asked. The body goes to $sinkPath, or into the answer when that is null. TLS is always verified.
- * $client picks curl or PHP streams; null takes curl where it is installed.
- */
-function autoUpdateHttpGet($url, $accept, $timeoutSec, $maxBytes, $sinkPath, callable $isUrlAllowed, $maxRedirects, $client = null)
-{
-    if ($client === null) {
-        $client = function_exists('curl_init') ? 'curl' : 'streams';
-    }
-    if ($client === 'streams' && !ini_get('allow_url_fopen')) {
-        throw new AutoUpdateFailure('PHP has neither curl nor allow_url_fopen');
-    }
-    for ($redirects = 0; ; $redirects++) {
-        if (!$isUrlAllowed($url)) {
-            throw new AutoUpdateFailure($redirects === 0 ? 'the address is not allowed' : 'redirected to an address that is not allowed');
-        }
-        // @: the false it answers is handled.
-        $sink = $sinkPath === null ? fopen('php://temp', 'w+b') : @fopen($sinkPath, 'wb');
-        if ($sink === false) {
-            throw new AutoUpdateFailure('the answer could not be written');
-        }
-        try {
-            $answer = $client === 'curl'
-                ? autoUpdateCurlRequest($url, $accept, $timeoutSec, $maxBytes, $sink)
-                : autoUpdateStreamRequest($url, $accept, $timeoutSec, $maxBytes, $sink);
-            $answer['body'] = null;
-            if ($sinkPath === null) {
-                rewind($sink);
-                $answer['body'] = (string) stream_get_contents($sink);
-            }
-        } finally {
-            fclose($sink);
-        }
-        if (!in_array($answer['status'], AUTO_UPDATE_REDIRECT_STATUSES, true) || $answer['location'] === null) {
-            return $answer;
-        }
-        if ($redirects >= $maxRedirects) {
-            throw new AutoUpdateFailure('too many redirects');
-        }
-        $url = autoUpdateRedirectTarget($url, $answer['location']);
-        if ($url === null) {
-            throw new AutoUpdateFailure('redirected to an address that is not allowed');
-        }
-    }
-}
-
-function autoUpdateTagVersion($tag)
-{
-    return is_string($tag) && preg_match('/\Av?(' . AUTO_UPDATE_VERSION_PATTERN . ')\z/', $tag, $match) === 1 ? $match[1] : null;
-}
-
-function autoUpdateAssetName($version)
-{
-    return AUTO_UPDATE_ASSET_PREFIX . $version . '.zip';
-}
-
-/**
- * The latest published release as GitHub tells it: its version and the address of its archive (null when
- * the release has none). Null when no release is published.
- */
-function autoUpdateLatestRelease()
-{
-    $answer = autoUpdateHttpGet(autoUpdateReleaseUrl(), 'application/vnd.github+json', AUTO_UPDATE_RELEASE_TIMEOUT_SEC, AUTO_UPDATE_MAX_JSON_BYTES, null, 'isAutoUpdateSourceUrl', AUTO_UPDATE_MAX_SOURCE_REDIRECTS);
-    if ($answer['status'] === 404) {
-        return null;
-    }
-    if ($answer['status'] !== 200) {
-        throw new AutoUpdateFailure('GitHub answered ' . $answer['status']);
-    }
-    $release = json_decode($answer['body'], true);
-    if (!is_array($release) || !isset($release['tag_name']) || !is_string($release['tag_name'])) {
-        throw new AutoUpdateFailure('the latest release could not be read');
-    }
-    if (!empty($release['draft']) || !empty($release['prerelease'])) {
-        throw new AutoUpdateFailure('the latest release is a draft or a prerelease');
-    }
-    $version = autoUpdateTagVersion($release['tag_name']);
-    if ($version === null) {
-        throw new AutoUpdateFailure('the latest release is not named after a version');
-    }
-    $assetUrl = null;
-    foreach (isset($release['assets']) && is_array($release['assets']) ? $release['assets'] : array() as $asset) {
-        if (is_array($asset) && isset($asset['name'], $asset['browser_download_url']) && $asset['name'] === autoUpdateAssetName($version) && is_string($asset['browser_download_url'])) {
-            $assetUrl = $asset['browser_download_url'];
-            break;
-        }
-    }
-    return array('version' => $version, 'assetUrl' => $assetUrl);
 }
 
 /**
@@ -591,9 +355,10 @@ function autoUpdateResetOpcache($root)
 }
 
 /**
- * Puts the backed-up top-level files back, api.php first: it decides which version the site serves. False
- * when api.php could not be put back, and then nothing else was: the other files belong with the api.php
- * that is still there.
+ * Puts the backed-up top-level files back, api.php first: it decides which version the site serves, and
+ * removes the files the site did not have before (the backup's marker names them). False when api.php
+ * could not be put back, and then nothing else was: the other files belong with the api.php that is still
+ * there.
  */
 function autoUpdateRestoreBackup($root, $backup)
 {
@@ -604,6 +369,13 @@ function autoUpdateRestoreBackup($root, $backup)
     $isRestored = true;
     foreach (AUTO_UPDATE_TOP_LEVEL_FILES as $file) {
         if (is_file($backup . '/' . $file) && !@rename($backup . '/' . $file, $root . '/' . $file)) {
+            $isRestored = false;
+        }
+    }
+    $marker = $backup . '/' . AUTO_UPDATE_BACKUP_COMPLETE_FILE;
+    $absent = is_file($marker) ? explode("\n", (string) file_get_contents($marker)) : array();
+    foreach (AUTO_UPDATE_TOP_LEVEL_FILES as $file) {
+        if ($file !== 'api.php' && in_array($file, $absent, true) && is_file($root . '/' . $file) && !@unlink($root . '/' . $file)) {
             $isRestored = false;
         }
     }
@@ -789,20 +561,46 @@ function autoUpdateBackUp($root, $backup)
     if (!@mkdir($backup)) {
         throw new AutoUpdateFailure('the backup folder could not be made');
     }
+    $absent = array();
     foreach (AUTO_UPDATE_TOP_LEVEL_FILES as $file) {
         $source = $root . '/' . $file;
         if (!is_file($source)) {
+            $absent[] = $file;
             continue;
         }
         // Copied under another name first: a copy cut off half way is never taken for a backup.
         $copy = $backup . '/' . $file . '.tmp';
-        if (!@copy($source, $copy) || filesize($copy) !== filesize($source) || !@rename($copy, $backup . '/' . $file)) {
+        if (!@copy($source, $copy) || filesize($copy) !== filesize($source)) {
+            throw new AutoUpdateFailure($file . ' could not be backed up');
+        }
+        $mode = @fileperms($source);
+        if ($mode !== false) {
+            @chmod($copy, $mode & AUTO_UPDATE_MODE_MASK);
+        }
+        if (!@rename($copy, $backup . '/' . $file)) {
             throw new AutoUpdateFailure($file . ' could not be backed up');
         }
     }
-    // Written last: only a backup that holds every file is ever put back (autoUpdateCleanLeftovers).
-    if (@file_put_contents($backup . '/' . AUTO_UPDATE_BACKUP_COMPLETE_FILE, '') === false) {
+    // Written last: only a backup that holds every file is ever put back (autoUpdateCleanLeftovers). It
+    // names the files the site did not have, which a rollback removes again.
+    if (@file_put_contents($backup . '/' . AUTO_UPDATE_BACKUP_COMPLETE_FILE, implode("\n", $absent)) === false) {
         throw new AutoUpdateFailure('the backup could not be completed');
+    }
+}
+
+// A host's files can need a mode of its own to be served or managed (group-writable, say): what is
+// unpacked takes the modes of the installed version's folder and of one of its files.
+function autoUpdateApplyModes($path, $folderMode, $fileMode)
+{
+    $mode = is_dir($path) ? $folderMode : $fileMode;
+    if ($mode !== false) {
+        // @: a mode that cannot be set warns; the entry then keeps the mode it was unpacked with.
+        @chmod($path, $mode & AUTO_UPDATE_MODE_MASK);
+    }
+    foreach (is_dir($path) ? scandir($path) : array() as $name) {
+        if ($name !== '.' && $name !== '..') {
+            autoUpdateApplyModes($path . '/' . $name, $folderMode, $fileMode);
+        }
     }
 }
 
@@ -810,14 +608,14 @@ function autoUpdateBackUp($root, $backup)
  * Replaces the top-level files with the unpacked ones, each by a rename on the same file system, so a
  * request never reads half a file. api.php goes last: until then the site serves the installed version.
  */
-function autoUpdateReplaceTopLevelFiles($root, $files)
+function autoUpdateReplaceTopLevelFiles($root, $files, $newFileMode)
 {
     $order = array_merge(array_diff(AUTO_UPDATE_TOP_LEVEL_FILES, array('api.php')), array('api.php'));
     foreach ($order as $file) {
         // @: a failed step warns; the rename's answer is checked, and a mode that cannot be copied is left as unpacked.
-        $mode = @fileperms($root . '/' . $file);
+        $mode = is_file($root . '/' . $file) ? @fileperms($root . '/' . $file) : $newFileMode;
         if ($mode !== false) {
-            @chmod($files . '/' . $file, $mode & 0777);
+            @chmod($files . '/' . $file, $mode & AUTO_UPDATE_MODE_MASK);
         }
         if (!@rename($files . '/' . $file, $root . '/' . $file)) {
             throw new AutoUpdateFailure($file . ' could not be replaced');
@@ -897,6 +695,9 @@ function autoUpdateInstall(Database &$database, $root, $installed, array $releas
     if ($healthUrl === null) {
         throw new AutoUpdateFailure('the script URL of this site is not known, so the update could not be checked (set scriptUrl in smartcars-config.php)');
     }
+    if (autoUpdateHasUnwritableFolder($root . '/' . $installed)) {
+        throw new AutoUpdateFailure('a folder inside ' . $installed . '/ is not writable by the web server, so that version could not be removed after the update');
+    }
     $newFolder = $root . '/' . $version;
     // Inside the installed version's folder: web requests are refused there, and it is on the module's file system.
     $staging = $root . '/' . $installed . '/' . AUTO_UPDATE_STAGING_PREFIX . bin2hex(random_bytes(8));
@@ -922,11 +723,22 @@ function autoUpdateInstall(Database &$database, $root, $installed, array $releas
         if (apiFileVersion($files . '/api.php') !== $version) {
             throw new AutoUpdateFailure('the archive\'s api.php does not serve ' . $version);
         }
+        // @: an unreadable mode warns; the unpacked modes are then kept.
+        $folderMode = @fileperms($root . '/' . $installed);
+        $fileMode = @fileperms($root . '/' . $installed . '/handlers/' . AUTO_UPDATE_HANDLER . '/environment.php');
+        autoUpdateApplyModes($files . '/' . $version, $folderMode, $fileMode);
         if (!@rename($files . '/' . $version, $newFolder)) {
             throw new AutoUpdateFailure('the folder ' . $version . ' could not be moved into place');
         }
         $isNewFolderInPlace = true;
         autoUpdateBackUp($root, $backup);
+        // Before the first live file changes: an update cut off from here on leaves its release remembered,
+        // whatever happens to this request and its connection.
+        try {
+            autoUpdateSaveState($database, array('rolledBackVersion' => $version, 'rolledBackReason' => AUTO_UPDATE_INTERRUPTED_REASON));
+        } catch (Throwable $e) {
+            throw new AutoUpdateFailure('the update state could not be written');
+        }
     } catch (Throwable $e) {
         if ($isNewFolderInPlace) {
             autoUpdateDeleteTree($newFolder);
@@ -936,7 +748,7 @@ function autoUpdateInstall(Database &$database, $root, $installed, array $releas
     }
 
     try {
-        autoUpdateReplaceTopLevelFiles($root, $files);
+        autoUpdateReplaceTopLevelFiles($root, $files, $fileMode);
         autoUpdateResetOpcache($root);
         $problem = autoUpdateHealthProblem($healthUrl, $version, $installed);
     } catch (AutoUpdateFailure $e) {
@@ -1007,7 +819,7 @@ function runAutoUpdate(Database $database, $tagHint)
         $release = autoUpdateLatestRelease();
         // GitHub can answer from a cache for a while after a release: a nudge that names another release
         // than the installed one GitHub still reports is asked about once more before it is skipped.
-        if ($release !== null && $release['version'] === $installed && $tagHint !== null && autoUpdateTagVersion($tagHint) !== $installed) {
+        if ($release !== null && version_compare($release['version'], $installed, '==') && $tagHint !== null && autoUpdateTagVersion($tagHint) !== $release['version']) {
             sleep(AUTO_UPDATE_STALE_RETRY_SEC);
             $release = autoUpdateLatestRelease();
         }
@@ -1016,7 +828,7 @@ function runAutoUpdate(Database $database, $tagHint)
             return;
         }
         $version = $release['version'];
-        if ($version === $installed) {
+        if (version_compare($version, $installed, '==')) {
             autoUpdateFinish($database, $version, 'skipped: already installed');
             return;
         }

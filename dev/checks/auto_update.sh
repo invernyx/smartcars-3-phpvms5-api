@@ -2,6 +2,8 @@ MODULE_ROOT=/module-root
 SITE_MODULES=/site-modules
 PRISTINE=/tmp/auto-update-pristine
 SOURCE_CHECK_URL="${MODULE_URL%/smartcars/*}/smartcars-dev/auto-update-source-check.php"
+LOCKED_MODULE_URL="${MODULE_URL%/smartcars/*}/smartcars-dev/locked-module.php"
+LOCKED_URL="${MODULE_URL/\/smartcars\//\/smartcars-locked\/}"
 TOP_LEVEL_FILES=(api.php .htaccess LICENSE README.md smartcars-config.sample.php)
 LOWER_VERSION=0.9.9
 UPDATE_LOG=
@@ -84,7 +86,7 @@ expect_result_like() {
 }
 
 module_fingerprint() {
-    (cd "$MODULE_ROOT" && { find . | sort; find . -type f | sort | xargs md5sum; } | md5sum)
+    (cd "$MODULE_ROOT" && { find . | sort | xargs stat -c '%a %n'; find . -type f | sort | xargs md5sum; } | md5sum)
 }
 
 module_listing() {
@@ -163,10 +165,15 @@ echo 'the admin wrote this' > "$MODULE_ROOT/notes.txt"
 mkdir -p "$MODULE_ROOT/custom"
 echo 'and this' > "$MODULE_ROOT/custom/keep.txt"
 config_before=$(md5sum < "$MODULE_ROOT/smartcars-config.php")
+folder_mode=$(stat -c %a "$MODULE_ROOT/$CURRENT/handlers")
+file_mode=$(stat -c %a "$MODULE_ROOT/$CURRENT/handlers/phpvms5/environment.php")
+api_mode=$(stat -c %a "$MODULE_ROOT/api.php")
 run_update "v$NEXT"
 expect_result "$NEXT" installed
 expect_served "$NEXT"
 [ "$(served_version "?v=$CURRENT")" = "$NEXT" ] || fail "?v=$CURRENT still answers $(served_version "?v=$CURRENT")"
+modes=$(stat -c %a "$MODULE_ROOT/$NEXT" "$MODULE_ROOT/$NEXT/handlers/phpvms5/assets" "$MODULE_ROOT/$NEXT/handlers/phpvms5/assets/module.php" "$MODULE_ROOT/api.php" | tr '\n' ' ')
+[ "$modes" = "$folder_mode $folder_mode $file_mode $api_mode " ] || fail "the new files have the modes $modes, the old ones had $folder_mode $folder_mode $file_mode $api_mode"
 expect_no_leftovers "$NEXT"
 [ "$(md5sum < "$MODULE_ROOT/smartcars-config.php")" = "$config_before" ] || fail "smartcars-config.php changed"
 [ "$(cat "$MODULE_ROOT/notes.txt" 2>/dev/null)" = 'the admin wrote this' ] || fail "notes.txt was touched"
@@ -223,6 +230,9 @@ for _ in $(seq 1 100); do
     sleep 0.1
 done
 expect_result - 'skipped: no release published'
+if log_since_mark | grep -qiE 'gone away|PHP (Warning|Fatal)'; then
+    fail "the closed connection was logged: $(log_since_mark | grep -iE 'gone away|PHP (Warning|Fatal)')"
+fi
 
 check "the installed version is skipped"
 fake_release "v$CURRENT"
@@ -246,6 +256,10 @@ expect_refused - '^failed: the latest release is a draft or a prerelease$'
 fake_release "nightly"
 expect_refused - '^failed: the latest release is not named after a version$'
 fake_release "v$NEXT-beta"
+expect_refused - '^failed: the latest release is not named after a version$'
+fake_release "v0$NEXT"
+expect_refused - '^failed: the latest release is not named after a version$'
+fake_release "v${NEXT%.*}.0${NEXT##*.}"
 expect_refused - '^failed: the latest release is not named after a version$'
 fake_release "v$NEXT" good no-asset
 expect_refused "$NEXT" "^failed: release $NEXT has no smartcars-phpvms5-api-$NEXT.zip\$"
@@ -352,6 +366,8 @@ expected_allowed='https://api.github.com/repos/invernyx/smartcars-3-phpvms5-api/
 refused=$(printf '%s' "$answer" | jq -r '.fetches | to_entries | map(select(.value != "refused: the address is not allowed")) | map(.key + ": " + .value) | join(", ")')
 [ -z "$refused" ] || fail "fetched from the fake outside the dev site: $refused"
 [ "$(printf '%s' "$answer" | jq -r '.fetches | length')" = 16 ] || fail "the source check answered: $answer"
+[ "$(printf '%s' "$answer" | jq -r '.allowed | length')" = 23 ] || fail "the source check asked about $(printf '%s' "$answer" | jq -r '.allowed | length') addresses"
+[ "$(printf '%s' "$answer" | jq -c '.clients')" = '{"curl and allow_url_fopen":"curl","curl only":"curl","allow_url_fopen only":"streams","neither":null,"this PHP":"curl"}' ] || fail "the HTTP client picked: $(printf '%s' "$answer" | jq -c '.clients')"
 
 check "on the dev site the fake is the source, with the same limits through curl and through PHP streams"
 answer=$(curl -s "$SOURCE_CHECK_URL?v=$CURRENT&release=$NEXT&dev=1")
@@ -400,6 +416,16 @@ fake_release "v$NEXT" fatal
 before=$(module_fingerprint)
 run_update "v$NEXT"
 expect_rolled_back "$before" 'the health check (answered 500|was not answered by the phpvms5 handler)'
+
+check "a rollback removes a top-level file the site did not have"
+restore_module
+reset_auto_update
+rm "$MODULE_ROOT/LICENSE"
+fake_release "v$NEXT" health
+before=$(module_fingerprint)
+run_update "v$NEXT"
+expect_rolled_back "$before" "the health check answered version 0\.0\.1 instead of $NEXT\$"
+[ ! -e "$MODULE_ROOT/LICENSE" ] || fail "the release's LICENSE was left"
 
 check "a release published after a rolled-back one is installed and clears it"
 fake_release "v$AFTER_NEXT"
@@ -456,7 +482,16 @@ reset_auto_update
 fake_release "v$NEXT" stale-forever
 before=$(module_fingerprint)
 started=$(date +%s)
-run_update "v$NEXT"
+start_update "v$NEXT"
+interrupted=
+for _ in $(seq 1 50); do
+    interrupted=$(rolled_back)
+    [ "$interrupted" != '-|-' ] && [ -n "$interrupted" ] && break
+    sleep 0.1
+done
+[ "$interrupted" = "$NEXT|interrupted before the health check ended" ] || fail "during the switch the release was remembered as $interrupted"
+[ "$(sql "SELECT IS_USED_LOCK($AUTO_UPDATE_LOCK_SQL) IS NOT NULL")" = 1 ] || fail "the update had ended when the release was remembered"
+wait_for_auto_update
 waited=$(($(date +%s) - started))
 expect_rolled_back "$before" "the health check answered version $CURRENT instead of $NEXT \(the web server may be serving cached PHP code\)"
 [ "$waited" -ge 6 ] || fail "the health check gave up after $waited s"
@@ -554,6 +589,42 @@ wait_for_auto_update
 expect_result - "failed: version $LOWER_VERSION was asked to update while $CURRENT is installed"
 expect_served "$CURRENT"
 [ "$(fake_github_hits latest)" = 0 ] || fail "the leftover version asked GitHub"
+
+check "a version folder with a folder the web server cannot write: not listed, a nudge answers unsupported, nothing changes"
+restore_module
+reset_auto_update
+fake_release "v$NEXT"
+curl -s "$LOCKED_MODULE_URL?do=make" | jq -e '.entries > 50' > /dev/null || fail "the locked copy of the module could not be made"
+[ "$(MODULE_URL="$LOCKED_URL" served_version)" = "$CURRENT" ] || fail "the locked copy of the module does not answer"
+[ "$(curl -s "$LOCKED_URL/" | jq -r '.capabilities | index("auto-update") != null')" = true ] || fail "auto-update is not listed while every folder is writable"
+curl -s "$LOCKED_MODULE_URL?do=lock&v=$CURRENT" | jq -e '.isDone' > /dev/null || fail "the folder could not be locked"
+before=$(curl -s "$LOCKED_MODULE_URL?do=fingerprint")
+[ "$(curl -s "$LOCKED_URL/" | jq -r '.capabilities | index("auto-update") != null')" = false ] || fail "auto-update is listed with a folder that cannot be written"
+body='{"reason":"daily","tag":null}'
+sign_nudge "$body"
+MODULE_URL="$LOCKED_URL" request POST auto-update "$body" "" "${NUDGE_HEADERS[@]}"
+expect_status 200
+expect_json .message 'Auto-update is not supported on this server (not_writable)'
+expect_result - 'unsupported (not_writable)'
+[ "$(fake_github_hits latest)" = 0 ] || fail "GitHub was asked"
+[ "$(curl -s "$LOCKED_MODULE_URL?do=fingerprint")" = "$before" ] || fail "the locked copy of the module changed"
+
+check "a folder that stops being writable after the nudge was accepted: the update fails before the download, nothing changes"
+reset_auto_update
+curl -s "$LOCKED_MODULE_URL?do=unlock&v=$CURRENT" | jq -e '.isDone' > /dev/null || fail "the folder could not be unlocked"
+before=$(curl -s "$LOCKED_MODULE_URL?do=fingerprint")
+fake_github "$(jq -nc --arg tag "v$NEXT" '{latest: [{tag: $tag}], delaySec: 3}')"
+sign_nudge "$body"
+MODULE_URL="$LOCKED_URL" request POST auto-update "$body" "" "${NUDGE_HEADERS[@]}"
+expect_status 202
+curl -s "$LOCKED_MODULE_URL?do=lock&v=$CURRENT" | jq -e '.isDone' > /dev/null || fail "the folder could not be locked"
+wait_for_auto_update
+expect_result "$NEXT" "failed: a folder inside $CURRENT/ is not writable by the web server, so that version could not be removed after the update"
+[ "$(fake_github_hits asset)" = 0 ] || fail "the archive was downloaded"
+curl -s "$LOCKED_MODULE_URL?do=unlock&v=$CURRENT" > /dev/null
+[ "$(curl -s "$LOCKED_MODULE_URL?do=fingerprint")" = "$before" ] || fail "the locked copy of the module changed"
+[ "$(MODULE_URL="$LOCKED_URL" served_version)" = "$CURRENT" ] || fail "the locked copy serves $(MODULE_URL="$LOCKED_URL" served_version)"
+[ "$(rolled_back)" = '-|-' ] || fail "the release was remembered as rolled back: $(rolled_back)"
 
 restore_module
 reset_auto_update

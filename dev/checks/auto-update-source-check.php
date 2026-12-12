@@ -35,6 +35,9 @@ $addresses = array(
     'https://evil.example/?github.com',
     'https://github.com@evil.example/a',
     'https://evil.example#@github.com/a',
+    'https://github.com#@evil.example/',
+    'https://github.com?@evil.example/',
+    'https://github.com?a',
     'https://github.com\\@evil.example/a',
     'https://evil.example\\.github.com/a',
     'https://githubusercontent.com.evil.example/a',
@@ -62,4 +65,12 @@ foreach (array('curl', 'streams') as $client) {
     }
 }
 
-echo json_encode(array('releaseUrl' => autoUpdateReleaseUrl(), 'allowed' => $allowed, 'fetches' => $fetches));
+$clients = array(
+    'curl and allow_url_fopen' => autoUpdateHttpClient(true, true),
+    'curl only' => autoUpdateHttpClient(true, false),
+    'allow_url_fopen only' => autoUpdateHttpClient(false, true),
+    'neither' => autoUpdateHttpClient(false, false),
+    'this PHP' => autoUpdateHttpClient(),
+);
+
+echo json_encode(array('releaseUrl' => autoUpdateReleaseUrl(), 'allowed' => $allowed, 'fetches' => $fetches, 'clients' => $clients));
