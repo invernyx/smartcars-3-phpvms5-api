@@ -1,6 +1,9 @@
 MODULE_URL="${MODULE_URL:-http://web/smartcars/api/phpvms5}"
 OVERRIDES_FILE=/overrides/overrides.php
 MODULE_CONFIG_FILE=/module-root/smartcars-config.php
+SIGNER_URL="${MODULE_URL%/smartcars/*}/smartcars-dev/sign-request.php"
+SITE_SCRIPT_URL="${MODULE_URL#*://}/"
+LOG_FILE=/logs/php-error.log
 MYSQL=(mysql --skip-ssl -h db -u phpvms -pphpvms phpvms)
 
 PASS_COUNT=0
@@ -9,6 +12,12 @@ CURRENT_CHECK=
 CURRENT_FAILED=0
 STATUS=
 BODY=
+LOG_OFFSET=0
+SIGNED_KEY_ID=
+SIGNED_SIGNATURE=
+SIGNED_NONCE=
+SIGNED_EXPIRES=
+SIGNED_HEADERS=()
 
 check() {
     finish_check
@@ -58,6 +67,7 @@ request() {
     path="${path#/}"
     : > /tmp/check-body
     : > /tmp/check-headers
+    mark_log
     STATUS=$(curl "${args[@]}" "$MODULE_URL/$path")
     BODY=$(cat /tmp/check-body)
 }
@@ -89,6 +99,62 @@ expect_header() {
     if [ "$actual" != "$2" ]; then
         fail "expected header $1 = $2, got ${actual:-<none>}"
     fi
+}
+
+mark_log() {
+    LOG_OFFSET=0
+    if [ -f "$LOG_FILE" ]; then
+        LOG_OFFSET=$(wc -c < "$LOG_FILE")
+    fi
+}
+
+log_since_mark() {
+    if [ -f "$LOG_FILE" ]; then
+        tail -c "+$((LOG_OFFSET + 1))" "$LOG_FILE"
+    fi
+}
+
+expect_log() {
+    if ! log_since_mark | grep -qF -- "$1"; then
+        fail "expected a log line holding: $1"
+    fi
+}
+
+expect_no_log() {
+    if log_since_mark | grep -qF -- "$1"; then
+        fail "expected no log line holding: $1"
+    fi
+}
+
+signed_headers() {
+    SIGNED_HEADERS=(
+        "X-SmartCARS-Key-Id: $SIGNED_KEY_ID"
+        "X-SmartCARS-Signature: $SIGNED_SIGNATURE"
+        "X-SmartCARS-Nonce: $SIGNED_NONCE"
+        "X-SmartCARS-Expires: $SIGNED_EXPIRES"
+    )
+}
+
+sign_request() {
+    local purpose="$1" body="$2" override signed has_script_url=0
+    shift 2
+    local args=(--url-query "purpose=$purpose")
+    for override in "$@"; do
+        case "$override" in scriptUrl=*) has_script_url=1 ;; esac
+        args+=(--url-query "$override")
+    done
+    if [ "$has_script_url" -eq 0 ]; then
+        args+=(--url-query "scriptUrl=$SITE_SCRIPT_URL")
+    fi
+    signed=$(curl -s -X POST "${args[@]}" -H 'Content-Type: application/octet-stream' --data-binary "$body" "$SIGNER_URL")
+    if ! SIGNED_SIGNATURE=$(printf '%s' "$signed" | jq -er '.signature' 2>/dev/null); then
+        echo "sign_request: $SIGNER_URL answered: $signed" >&2
+        exit 2
+    fi
+    SIGNED_KEY_ID=$(printf '%s' "$signed" | jq -r '.keyId')
+    SIGNED_NONCE=$(printf '%s' "$signed" | jq -r '.nonce')
+    SIGNED_EXPIRES=$(printf '%s' "$signed" | jq -r '.expires')
+    signed_headers
 }
 
 expect_empty_body() {

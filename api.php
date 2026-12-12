@@ -190,8 +190,11 @@ if (count($requestURL) > 0) {
         'flights/search/arrivals', 'flights/start', 'flights/unbook', 'flights/update',
         'pireps/analyses', 'pireps/analyses/search', 'pireps/details', 'pireps/latest', 'pireps/search',
         'data/aircraft', 'data/airports', 'data/news',
+        'smartcars/token/revoke',
     );
     $openRoutes = array('pilot/login', 'pilot/resume', 'pilot/verify');
+    // Requests smartCARS signs, by the purpose their signature names; they carry no session.
+    $signedRoutes = array('smartcars/token/revoke' => 'revoke');
     if (!in_array($route, $routes, true)) {
         error(404, 'The handler provided could not be found');
     }
@@ -208,13 +211,18 @@ if (count($requestURL) > 0) {
         error(500, 'The smartCARS tables could not be created or updated');
     }
 
-    if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    if (isset($signedRoutes[$route])) {
+        require_once($handlerFolder . '/assets/signed-requests.php');
+        // The signature covers the raw body: a signed route reads it from $signedBody, never from fields PHP parsed.
+        $_POST = array();
+        $signedBody = verifiedSignedBody($database, $signedRoutes[$route]);
+    } else if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $json = json_decode(file_get_contents('php://input'), true);
         if ($json !== null)
             $_POST = $json;
     }
 
-    if (!in_array($route, $openRoutes, true)) {
+    if (!isset($signedRoutes[$route]) && !in_array($route, $openRoutes, true)) {
         $sessionID = '';
         if (isset($_SERVER['HTTP_AUTHORIZATION']) && stripos($_SERVER['HTTP_AUTHORIZATION'], 'Bearer ') === 0) {
             $sessionID = trim(substr($_SERVER['HTTP_AUTHORIZATION'], 7));

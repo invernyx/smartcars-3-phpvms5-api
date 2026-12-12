@@ -31,7 +31,7 @@ fi
 archive="dist/smartcars-phpvms5-api-$VERSION.zip"
 mkdir -p dist
 git archive --format=zip -o "$archive" HEAD -- "${paths[@]}"
-# A key in the archive could be trusted by a site (smartcars-analysis-test-key.pem): only the dev site may hold one.
+# A key in the archive could be trusted by a site (smartcars-analysis-test-key.pem, smartcars-airline-test-key.pem): only the dev site may hold one.
 if ! listing=$(unzip -Z1 "$archive"); then
     rm -f "$archive"
     echo "Refusing to build: the archive could not be listed to check it holds no .pem file (is unzip installed?)" >&2

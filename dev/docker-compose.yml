@@ -39,7 +39,14 @@ services:
       - ../2.1.0:/var/www/html/smartcars/2.1.0:ro
       # The dev test key for signed sample analyses, beside smartcars-config.php; the release archive never holds it.
       - ./analysis-test-key.pem:/var/www/html/smartcars/smartcars-analysis-test-key.pem:ro
+      # The dev test key for signed requests, trusted as airline-dev-test; its private half signs the checks' requests.
+      - ./airline-test-key.pem:/var/www/html/smartcars/smartcars-airline-test-key.pem:ro
+      - ./airline-test-private.pem:/var/www/dev-keys/airline-test-private.pem:ro
+      - ./checks/sign-request.php:/var/www/html/smartcars-dev/sign-request.php:ro
+      - ./checks/airline-samples-check.php:/var/www/html/smartcars-dev/airline-samples-check.php:ro
+      - ./checks/airline-samples:/var/www/airline-samples:ro
       - ./.phpvms/overrides:/var/www/overrides:ro
+      - ./.phpvms/logs:/var/www/logs
 
   checks:
     build:
@@ -59,3 +66,4 @@ services:
       - ./seed.sql:/seed.sql:ro
       - ./.phpvms/overrides:/overrides
       - ./.phpvms/site/smartcars:/module-root
+      - ./.phpvms/logs:/logs:ro

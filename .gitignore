@@ -7,3 +7,5 @@ test.py
 smartcars-config.php
 dev/.phpvms/
 dist/
+dev/airline-test-private.pem
+dev/airline-test-key.pem

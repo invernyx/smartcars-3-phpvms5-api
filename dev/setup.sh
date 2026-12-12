@@ -16,7 +16,14 @@ if [ ! -f "$SITE_DIR/core/codon.config.php" ]; then
         | tar -xz -C "$SITE_DIR" --strip-components=1
 fi
 
-mkdir -p "$STATE_DIR/overrides" "$SITE_DIR/smartcars"
+mkdir -p "$STATE_DIR/overrides" "$STATE_DIR/logs" "$SITE_DIR/smartcars"
+# The web server writes the PHP error log there as another user.
+chmod a+rwx "$STATE_DIR/logs"
+
+# Compose would create a folder in place of a missing key file.
+if [ ! -f "$DEV_DIR/airline-test-private.pem" ] || [ ! -f "$DEV_DIR/airline-test-key.pem" ]; then
+    "$DEV_DIR/make-airline-test-key.sh"
+fi
 
 cat > "$SITE_DIR/core/local.config.php" <<'PHP'
 <?php
@@ -45,6 +52,10 @@ set_error_handler(function ($level, $message, $file) {
     $isCoreFile = strpos($file, '/var/www/html/smartcars/') !== 0;
     return $isCoreFile && in_array($level, array(E_NOTICE, E_STRICT, E_DEPRECATED, E_USER_NOTICE, E_USER_DEPRECATED, E_WARNING, E_USER_WARNING), true);
 });
+
+// The checks read the module's log lines from this file (dev/checks/lib.sh expect_log).
+ini_set('log_errors', '1');
+ini_set('error_log', '/var/www/logs/php-error.log');
 
 // Written by dev/checks/lib.sh set_config; loaded last so it wins over app.config.php and the lines above.
 if (file_exists('/var/www/overrides/overrides.php')) {
