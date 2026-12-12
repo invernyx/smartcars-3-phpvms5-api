@@ -15,7 +15,7 @@ It downloads phpVMS into `dev/.phpvms/site/` (gitignored) on the first run, writ
 
 The module's `api.php`, `.htaccess`, `smartcars-config.sample.php` and version folder are mounted read-only one by one into `dev/.phpvms/site/smartcars/`, which stays writable: the module's `smartcars-config.php` lives there, out of the repository and the release archive. A new version folder needs its own line in `docker-compose.yml`.
 
-PHP 7.0 is the default, since it is the oldest version the module supports. Another version: `PHP_VERSION=8.2 dev/setup.sh`.
+PHP 7.0 is the default, since it is the oldest version the module supports. Another version: `PHP_VERSION=7.4 dev/setup.sh` (the checks are run on 7.0 and 7.4 before a release; run `dev/setup.sh` again afterwards to go back to 7.0).
 
 Stop it with `docker compose -f dev/docker-compose.yml down` (add `-v` to drop the database, which is recreated on the next start).
 
@@ -26,7 +26,7 @@ dev/check.sh            # every area
 dev/check.sh basics     # one or more areas
 ```
 
-`check.sh` runs `php -l` on `api.php` and every PHP file of the version folder in the `web` container, then the checks in the `checks` container. It exits non-zero if either fails. Each area is `dev/checks/<area>.sh`; the fixtures are reloaded and the config overrides and the module's `smartcars-config.php` cleared before each one.
+`check.sh` runs `php -l` on `api.php` and every PHP file of the version folder in the `web` container, then the checks in the `checks` container. It exits non-zero if either fails. Each area is `dev/checks/<area>.sh`; the fixtures are reloaded and the config overrides and the module's `smartcars-config.php` cleared before each one. `seed.sql` empties the module's own tables too, so each area starts with no flight, filing or analysis; the free flight placeholders (`XXXX`, `SC-FREE`) exist only once an area has started a free flight. The flights in progress are checked in `flight_table`, `diversions` and `free_flights`, the analyses in `analyses`.
 
 ## Seed data
 

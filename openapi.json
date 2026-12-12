@@ -41,7 +41,7 @@
                                         },
                                         "capabilities": {
                                             "type": "array",
-                                            "description": "The optional features this backend supports, sorted: arrival-search, destination-routes, flight-destinations and flight-phases (flights/update accepts the generic phase names PRE_FLIGHT, TAXI_OUT, TAXI_IN and COMPLETE). The same names as the X-SmartCARS-Capability response header",
+                                            "description": "The optional features this backend supports, sorted: arrival-search, destination-routes, flight-destinations, flight-phases (flights/update accepts the generic phase names PRE_FLIGHT, TAXI_OUT, TAXI_IN and COMPLETE), flight-analyses, verified-analyses (only when PHP has OpenSSL), divert (only while the diversions setting is on) and free-flights (only while the freeFlights setting is on). The same names as the X-SmartCARS-Capability response header",
                                             "items": {
                                                 "type": "string"
                                             }
@@ -1171,7 +1171,7 @@
         "/flights/start": {
             "post": {
                 "summary": "Start Flight",
-                "description": "Start a booked or created flight",
+                "description": "Start a booked or created flight. The module keeps a record of the flight under the tracking ID it answers, a new one on every start; abandoned flights (no update for 48 hours) are dropped at the next start",
                 "requestBody": {
                     "content": {
                         "application/json": {
@@ -1210,7 +1210,8 @@
                                     "properties": {
                                         "trackingID": {
                                             "type": "string",
-                                            "pattern": "^[A-Za-z0-9]{12}$"
+                                            "pattern": "^[A-Za-z0-9]{12}$",
+                                            "description": "The flight's tracking ID, sent as uuid to flights/update, flights/complete, flights/cancel and flights/divert"
                                         }
                                     }
                                 }
@@ -1271,6 +1272,17 @@
                                 }
                             }
                         }
+                    },
+                    "500": {
+                        "description": "500 - The flight record could not be written",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1278,14 +1290,13 @@
         "/flights/update": {
             "post": {
                 "summary": "Update Flight",
-                "description": "Update a booked or created flight. The ACARS client is named from the User-Agent (see flights/complete). Values phpVMS 5 has no column for are ignored: uuid, simVersion, ias, verticalSpeed, altitudeAgl, mach, headingTrue, headingMagnetic, pitch, bank, transponder, autopilot, fuelFlow, fuel, simTime, flightTime, distanceFlown, and any other value not described here",
+                "description": "Update a booked, created or free flight. With a uuid that names one of the pilot's flights, bidID is optional; a uuid sent with the bidID of another booking answers 404 no_active_flight. Without a uuid, the flight is found by bidID: the newest open flight of that booking, else the booking alone (a flight started before this version). A filed or cancelled flight answers an empty 200 and nothing changes. While the flight is diverted, the ACARS map shows the diversion airport as the arrival and, in the airborne phases (take off to go around), Diverted as the phase; Paused and the ground phases keep their own text. The ACARS client is named from the User-Agent (see flights/complete). Values phpVMS 5 has no column for are ignored: simVersion, ias, verticalSpeed, altitudeAgl, mach, headingTrue, headingMagnetic, pitch, bank, transponder, autopilot, fuelFlow, fuel, simTime, flightTime, distanceFlown, and any other value not described here",
                 "requestBody": {
                     "content": {
                         "application/json": {
                             "schema": {
                                 "type": "object",
                                 "required": [
-                                    "bidID",
                                     "latitude",
                                     "longitude",
                                     "heading",
@@ -1294,8 +1305,7 @@
                                     "distanceRemaining",
                                     "timeRemaining",
                                     "route",
-                                    "network",
-                                    "aircraft"
+                                    "network"
                                 ],
                                 "properties": {
                                     "bidID": {
@@ -1307,7 +1317,8 @@
                                             {
                                                 "type": "string"
                                             }
-                                        ]
+                                        ],
+                                        "description": "The booking. Optional when uuid names one of the pilot's flights; one of uuid and bidID is required"
                                     },
                                     "latitude": {
                                         "type": "number",
@@ -1371,11 +1382,13 @@
                                         "pattern": "^Offline|VATSIM|PilotEdge|IVAO|POSCON$"
                                     },
                                     "aircraft": {
-                                        "type": "integer"
+                                        "type": "integer",
+                                        "description": "Required for a booked flight; optional for a free flight, which shows the aircraft it was started with"
                                     },
                                     "uuid": {
                                         "type": "string",
-                                        "description": "Ignored: phpVMS 5 has no column for it"
+                                        "maxLength": 64,
+                                        "description": "The tracking ID flights/start or flights/free/start answered. Compared exactly, case included; a value of more than 64 characters, or with characters other than printable ASCII, is an unknown flight"
                                     }
                                 }
                             }
@@ -1387,7 +1400,7 @@
                         "description": "200 - The flight was updated, or it was already filed and nothing changed"
                     },
                     "400": {
-                        "description": "400 - Invalid request data, or a negative groundSpeed or distanceRemaining (`invalid_request`)",
+                        "description": "400 - Invalid request data, a negative groundSpeed or distanceRemaining, or neither uuid nor bidID (`invalid_request`)",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -1419,7 +1432,7 @@
                         }
                     },
                     "404": {
-                        "description": "404 - There is no ongoing or filed flight for this booking (`no_active_flight`)",
+                        "description": "404 - The pilot has no such flight in progress or filed, or the uuid names a flight of another booking (`no_active_flight`)",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -1559,20 +1572,18 @@
         "/flights/cancel": {
             "post": {
                 "summary": "Cancel Flight",
-                "description": "Cancel an ongoing flight",
+                "description": "Cancel an ongoing flight. With a uuid that names one of the pilot's flights, bidID is optional; a uuid sent with the bidID of another booking answers 404 no_active_flight. Without a uuid, the flight is found by bidID: the newest open flight of that booking, else the booking alone (a flight started before this version). A uuid alone is enough; a uuid the module does not know for this pilot answers 200 and changes nothing. A cancelled booked flight keeps its booking. A call that sends a bidID keeps the answers of earlier 2.0.0 builds: when the booking was removed meanwhile, 409 flight_already_filed if it was filed, else 404 no_active_flight",
                 "requestBody": {
                     "content": {
                         "application/json": {
                             "schema": {
                                 "type": "object",
-                                "required": [
-                                    "uuid",
-                                    "bidID"
-                                ],
+                                "required": [],
                                 "properties": {
                                     "uuid": {
                                         "type": "string",
-                                        "format": "uuid"
+                                        "maxLength": 64,
+                                        "description": "The tracking ID flights/start or flights/free/start answered. Compared exactly, case included; a value of more than 64 characters, or with characters other than printable ASCII, is an unknown flight"
                                     },
                                     "bidID": {
                                         "oneOf": [
@@ -1583,7 +1594,8 @@
                                             {
                                                 "type": "string"
                                             }
-                                        ]
+                                        ],
+                                        "description": "The booking. Optional when uuid is sent; one of uuid and bidID is required"
                                     }
                                 }
                             }
@@ -1592,7 +1604,7 @@
                 },
                 "responses": {
                     "200": {
-                        "description": "200 - The flight was cancelled"
+                        "description": "200 - The flight was cancelled, was already cancelled, or the uuid names no flight of the pilot"
                     },
                     "401": {
                         "description": "401 - Invalid session: missing, unknown, expired, or ended by a password change",
@@ -1617,7 +1629,7 @@
                         }
                     },
                     "404": {
-                        "description": "404 - There is no ongoing flight for this booking (`no_active_flight`)",
+                        "description": "404 - The booking has no ongoing flight, or the uuid names a flight of another booking (`no_active_flight`)",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -1648,6 +1660,17 @@
                                 }
                             }
                         }
+                    },
+                    "400": {
+                        "description": "400 - Neither uuid nor bidID was sent, or invalid request data (`invalid_request`)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "$ref": "#/components/schemas/Refusal"
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1655,15 +1678,13 @@
         "/flights/complete": {
             "post": {
                 "summary": "Complete Flight",
-                "description": "Complete and file a PIREP for an ongoing flight. The PIREP's source names the client: smartCARS 3, unless the User-Agent is smartCARS/<major> with major 4 or later, then smartCARS <major>, followed by the User-Agent comment in parentheses (1 to 20 letters, digits, spaces, '.', '-' or '_', starting with a letter or digit) shortened to fit phpVMS's 25-character column. The optional values below are stored, each one only when valid and storable, in the module's own table, keyed by the PIREP; phpVMS 5's pages do not show them. When phpVMS takes the filing as a duplicate and the earlier PIREP is answered, nothing of this filing is written onto it",
+                "description": "Complete and file a PIREP for an ongoing flight. With a uuid that names one of the pilot's flights, bidID is optional; a uuid sent with the bidID of another booking answers 404 no_active_flight. Without a uuid, the flight is found by bidID: the newest open flight of that booking, else the booking alone (a flight started before this version). A diverted flight is filed at the diversion airport, with a pilot comment Diverted from X to Y and the planned arrival kept in the module's table; its finances stay those of the planned schedule. A free flight is filed under the airline its flight number names (a three-letter prefix that is an enabled airline's code), else under the site's first enabled airline with the whole number, and paid like a charter (a temporary disabled schedule of type H at the charter price per passenger), unless its code and number match one of the site's schedules, whose type and price then apply. The module checks the PIREP phpVMS answers is a new PIREP of this pilot and filing; when phpVMS's insert failed, the call answers 500, the bookings are put back and the flight stays open. The PIREP's source names the client: smartCARS 3, unless the User-Agent is smartCARS/<major> with major 4 or later, then smartCARS <major>, followed by the User-Agent comment in parentheses (1 to 20 letters, digits, spaces, '.', '-' or '_', starting with a letter or digit) shortened to fit phpVMS's 25-character column. The optional values below are stored, each one only when valid and storable, in the module's own table, keyed by the PIREP; phpVMS 5's pages do not show them. When phpVMS takes the filing as a duplicate and the earlier PIREP is answered, nothing of this filing is written onto it",
                 "requestBody": {
                     "content": {
                         "application/json": {
                             "schema": {
                                 "type": "object",
                                 "required": [
-                                    "bidID",
-                                    "aircraft",
                                     "remainingLoad",
                                     "flightTime",
                                     "landingRate",
@@ -1673,6 +1694,11 @@
                                     "flightData"
                                 ],
                                 "properties": {
+                                    "uuid": {
+                                        "type": "string",
+                                        "maxLength": 64,
+                                        "description": "The tracking ID flights/start or flights/free/start answered. Compared exactly, case included; a value of more than 64 characters, or with characters other than printable ASCII, is an unknown flight"
+                                    },
                                     "bidID": {
                                         "oneOf": [
                                             {
@@ -1682,11 +1708,12 @@
                                             {
                                                 "type": "string"
                                             }
-                                        ]
+                                        ],
+                                        "description": "The booking. Optional when uuid names one of the pilot's flights; one of uuid and bidID is required"
                                     },
                                     "aircraft": {
                                         "type": "integer",
-                                        "description": "The aircraft flown. Filed only when it exists, is enabled and, with RESTRICT_AIRCRAFT_RANKS, the pilot's rank allows it; otherwise the booking's aircraft is filed"
+                                        "description": "The aircraft flown; required for a booked flight. Filed only when it exists, is enabled and, with RESTRICT_AIRCRAFT_RANKS, the pilot's rank allows it; otherwise the booking's aircraft (a free flight: the one it was started with) is filed"
                                     },
                                     "remainingLoad": {
                                         "type": "integer",
@@ -1793,6 +1820,16 @@
                                         "format": "float",
                                         "exclusiveMinimum": 0,
                                         "description": "Optional. Distance flown in nautical miles, filed as the PIREP's distance in the airline's UNITS, rounded; without it, or when the distance column cannot hold it, phpVMS computes the airport-to-airport distance"
+                                    },
+                                    "arrival": {
+                                        "type": "string",
+                                        "description": "Optional, free flights only. The arrival airport, replacing the one the flight was started with; one not in the site's airports answers 422 unknown_arrival_airport and nothing is filed"
+                                    },
+                                    "flightNumber": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 10,
+                                        "description": "Optional, free flights only. The flight number, replacing the one the flight was started with; one that is not 1 to 10 printable ASCII characters after trimming is ignored"
                                     }
                                 }
                             }
@@ -1829,7 +1866,7 @@
                         }
                     },
                     "400": {
-                        "description": "400 - Invalid request data (`invalid_request`)",
+                        "description": "400 - Invalid request data, or neither uuid nor bidID (`invalid_request`)",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -1861,7 +1898,7 @@
                         }
                     },
                     "404": {
-                        "description": "404 - There is no ongoing or filed flight for this booking (`no_active_flight`)",
+                        "description": "404 - The pilot has no such flight in progress or filed, or the uuid names a flight of another booking (`no_active_flight`)",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -1883,7 +1920,7 @@
                         }
                     },
                     "409": {
-                        "description": "409 - The flight is being filed by another call right now (`flight_busy`), or the pilot account is waiting for approval (`pilot_pending`)",
+                        "description": "409 - The flight was cancelled (`flight_not_in_progress`), it is being filed by another call right now (`flight_busy`), or the pilot account is waiting for approval (`pilot_pending`)",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -1894,12 +1931,354 @@
                         }
                     },
                     "422": {
-                        "description": "422 - flightLog is not base64, or flightData is not a base64 JSON list (`invalid_request`)",
+                        "description": "422 - flightLog is not base64, or flightData is not a base64 JSON list, or the site has no enabled airline for a free flight (`invalid_request`); the free flight's arrival is not in the site's airports (`unknown_arrival_airport`)",
                         "content": {
                             "application/json": {
                                 "schema": {
                                     "type": "object",
                                     "$ref": "#/components/schemas/Refusal"
+                                }
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "500 - phpVMS did not file the PIREP (Failed submitting PIREP); the flight stays open and can be filed again",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/flights/divert": {
+            "post": {
+                "summary": "Divert Flight",
+                "description": "Record the airport an ongoing flight diverts to. A second call replaces the airport; the planned arrival removes the diversion. At filing the PIREP's arrival is the diversion airport (the planned arrival when that airport was deleted since), the module adds a pilot comment Diverted from X to Y and keeps the planned arrival. A flight started before this version has no tracking ID the module knows and answers 404. Only available while the diversions setting is on (capability divert).",
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "uuid",
+                                    "airport"
+                                ],
+                                "properties": {
+                                    "uuid": {
+                                        "type": "string",
+                                        "maxLength": 64,
+                                        "description": "The tracking ID flights/start or flights/free/start answered. Compared exactly, case included; a value of more than 64 characters, or with characters other than printable ASCII, is an unknown flight"
+                                    },
+                                    "airport": {
+                                        "type": "string",
+                                        "description": "The ICAO code of the diversion airport, case-insensitive; it must be in the site's airports"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "200 - The diversion was recorded or cleared",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "required": [
+                                        "status"
+                                    ],
+                                    "properties": {
+                                        "status": {
+                                            "type": "integer",
+                                            "enum": [
+                                                200
+                                            ]
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "401 - Invalid session: missing, unknown, expired, or ended by a password change",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "$ref": "#/components/schemas/UnauthorizedError"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "403 - The pilot account was rejected (`pilot_rejected`), or its status in PILOT_STATUS_TYPES does not allow signing in, inactive or banned in the default config (`pilot_suspended`)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "$ref": "#/components/schemas/Refusal"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "404 - The pilot has no flight with this tracking ID (`no_active_flight`)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "$ref": "#/components/schemas/Refusal"
+                                }
+                            }
+                        }
+                    },
+                    "405": {
+                        "description": "405 - The POST method was not used",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "409 - The flight was filed or cancelled (`flight_not_in_progress`), it is being filed right now (`flight_busy`), or the pilot account is waiting for approval (`pilot_pending`)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "$ref": "#/components/schemas/Refusal"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "422 - Diversion handling is disabled for this VA (`diversion_disabled`), or the airport is not in the site's airports (`unknown_airport`)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "$ref": "#/components/schemas/Refusal"
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "options": {
+                "security": [],
+                "summary": "Divert Capability",
+                "description": "Lets clients detect whether this API supports diversions. The response carries no body; HEAD answers the same.",
+                "responses": {
+                    "200": {
+                        "description": "200 - The capabilities of this route",
+                        "headers": {
+                            "X-SmartCARS-Capability": {
+                                "description": "Comma-separated list of the capabilities of this route; contains divert only while the diversions setting is on",
+                                "schema": {
+                                    "type": "string",
+                                    "example": "divert"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/flights/free/start": {
+            "post": {
+                "summary": "Start Free Flight",
+                "description": "Start a free flight: a flight with no schedule and no booking, filed with /flights/complete and paid like a charter. The module keeps a record of the flight under the tracking ID it answers. Airports must be in the site's airports and at most 4 characters; the module never adds one. The first start creates the placeholder airport XXXX (Unknown / off-field, at 0, 0) and the disabled placeholder aircraft SC-FREE, and puts them back if they were deleted. A start repeated with the same flight number and airports within 10 minutes answers the open flight already started. Only available while the freeFlights setting is on (capability free-flights).",
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "flightNumber",
+                                    "departure"
+                                ],
+                                "properties": {
+                                    "flightNumber": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 10,
+                                        "description": "1 to 10 printable ASCII characters after trimming. Split at filing: a three-letter prefix that is an enabled airline's code names the airline, else the whole number is filed under the site's first enabled airline"
+                                    },
+                                    "departure": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "description": "The departure airport ICAO code, case-insensitive; it must be in the site's airports"
+                                    },
+                                    "arrival": {
+                                        "type": [
+                                            "string",
+                                            "null"
+                                        ],
+                                        "description": "Optional. The arrival airport ICAO code, case-insensitive; absent, null or empty for the unknown airport XXXX. It can be set at filing instead"
+                                    },
+                                    "aircraftID": {
+                                        "anyOf": [
+                                            {
+                                                "type": "integer",
+                                                "format": "int32"
+                                            },
+                                            {
+                                                "type": "string",
+                                                "pattern": "^-?[0-9]+$"
+                                            },
+                                            {
+                                                "type": "null"
+                                            }
+                                        ],
+                                        "description": "Optional. The aircraft ID (an integer or a string of digits) from /data/aircraft; absent or null for the placeholder aircraft SC-FREE"
+                                    },
+                                    "route": {
+                                        "type": "array",
+                                        "items": {
+                                            "type": "string"
+                                        },
+                                        "description": "Optional. The planned route as a list of waypoints"
+                                    },
+                                    "cruise": {
+                                        "anyOf": [
+                                            {
+                                                "type": "integer",
+                                                "format": "int32"
+                                            },
+                                            {
+                                                "type": "string",
+                                                "pattern": "^-?[0-9]+$"
+                                            }
+                                        ],
+                                        "description": "Optional. The planned cruise level in feet (an integer or a string of digits), kept when above 0"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "200 - The free flight was started",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "required": [
+                                        "trackingID"
+                                    ],
+                                    "properties": {
+                                        "trackingID": {
+                                            "type": "string",
+                                            "pattern": "^[A-Za-z0-9]{12}$",
+                                            "description": "The flight's tracking ID, sent as uuid to flights/update, flights/complete, flights/cancel and flights/divert"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "401 - Invalid session: missing, unknown, expired, or ended by a password change",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "$ref": "#/components/schemas/UnauthorizedError"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "403 - The pilot account was rejected (`pilot_rejected`), or its status in PILOT_STATUS_TYPES does not allow signing in, inactive or banned in the default config (`pilot_suspended`)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "$ref": "#/components/schemas/Refusal"
+                                }
+                            }
+                        }
+                    },
+                    "405": {
+                        "description": "405 - The POST method was not used",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "409 - The aircraft does not exist or is disabled (`aircraft_not_available`), the pilot's rank does not allow it with RESTRICT_AIRCRAFT_RANKS (`aircraft_not_allowed`), or the pilot account is waiting for approval (`pilot_pending`)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "$ref": "#/components/schemas/Refusal"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "422 - Free flights are disabled for this VA (`free_flights_disabled`); the body is malformed (`invalid_request`); or the departure (`unknown_departure_airport`) or arrival (`unknown_arrival_airport`) is not in the site's airports",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "$ref": "#/components/schemas/Refusal"
+                                }
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "500 - The flight record or the placeholders could not be written",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "503": {
+                        "description": "503 - Another free flight start of the same pilot held the start for 10 seconds (`start_in_progress`); the start can be sent again",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "$ref": "#/components/schemas/Refusal"
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "options": {
+                "security": [],
+                "summary": "Free Flights Capability",
+                "description": "Lets clients detect whether this API accepts free flights. The response carries no body; HEAD answers the same.",
+                "responses": {
+                    "200": {
+                        "description": "200 - The capabilities of this route",
+                        "headers": {
+                            "X-SmartCARS-Capability": {
+                                "description": "Comma-separated list of the capabilities of this route; contains free-flights only while the freeFlights setting is on",
+                                "schema": {
+                                    "type": "string",
+                                    "example": "free-flights"
                                 }
                             }
                         }
@@ -2243,7 +2622,7 @@
         "/data/airports": {
             "get": {
                 "summary": "Get Airports",
-                "description": "Get all the available departures and destinations",
+                "description": "Get all the available departures and destinations. The free flight placeholder airport XXXX is left out",
                 "parameters": [
                     {
                         "name": "If-None-Match",
@@ -2327,7 +2706,7 @@
         "/data/aircraft": {
             "get": {
                 "summary": "Get Aircraft",
-                "description": "Get all the enabled aircraft. The list depends on the signed-in pilot (restriction), so its ETag does too",
+                "description": "Get all the enabled aircraft. The list depends on the signed-in pilot (restriction), so its ETag does too. The free flight placeholder aircraft SC-FREE is left out. No airport or state: phpVMS 5 does not track where an aircraft is",
                 "parameters": [
                     {
                         "name": "If-None-Match",
@@ -2867,6 +3246,468 @@
                     }
                 }
             }
+        },
+        "/pireps/analyses": {
+            "post": {
+                "summary": "Upload Flight Analyses",
+                "description": "Store the smartCARS analyses of a finished flight (landing, flight score, takeoff, trails and debrief), replacing any earlier upload for the same PIREP. Only the calling pilot's own PIREPs are accepted. Each part is stored as JSON exactly as sent (taken from the raw request body, so empty objects survive; non-ASCII text escaped) in smartCARS3_FlightAnalyses and returned the same way by /pireps/analyses/search; the touchdown rate, landing grade (only when printable ASCII of at most 32 characters) and blended flight score are also copied into their own columns, null when out of range. A signedLandingAnalysis or signedTakeoffAnalysis that passes every check (a valid signature against the key bundled in the module, a JSON object payload of version 1 for this kind, a trackingId equal to the tracking ID the module stored with the PIREP at filing, the uploading pilot when the payload names an airline pilot, and an analysis that is an object) is stored in place of the unsigned copy and marks it verified. A signed part that is missing, malformed or fails a check never fails the upload: the unsigned analysis is stored as sent and it is not verified; the reason is logged for a part that was sent. A PIREP without a stored tracking ID (filed before this version, or answered from phpVMS's duplicate rule) stores its signed parts unverified, and so does a site without OpenSSL. A well-formed signed part is stored as sent whether or not it verified. A full upload needs MySQL's max_allowed_packet of 4 MB or more and a PHP post_max_size at least as large.",
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "pirepID",
+                                    "formatVersion"
+                                ],
+                                "properties": {
+                                    "pirepID": {
+                                        "oneOf": [
+                                            {
+                                                "type": "integer",
+                                                "format": "int32",
+                                                "minimum": 1
+                                            },
+                                            {
+                                                "type": "string",
+                                                "pattern": "^[1-9][0-9]{0,9}$"
+                                            }
+                                        ],
+                                        "description": "The phpVMS 5 PIREP ID flights/complete answered, as an integer or a string of digits"
+                                    },
+                                    "formatVersion": {
+                                        "type": "integer",
+                                        "minimum": 0,
+                                        "example": 3,
+                                        "description": "Version of the payload format: 1 from smartCARS 3, 2 and 3 from smartCARS 4 (3 adds signedLandingAnalysis and signedTakeoffAnalysis)",
+                                        "maximum": 32767
+                                    },
+                                    "signedLandingAnalysis": {
+                                        "oneOf": [
+                                            {
+                                                "$ref": "#/components/schemas/SignedAnalysis"
+                                            },
+                                            {
+                                                "type": "null"
+                                            }
+                                        ]
+                                    },
+                                    "signedTakeoffAnalysis": {
+                                        "oneOf": [
+                                            {
+                                                "$ref": "#/components/schemas/SignedAnalysis"
+                                            },
+                                            {
+                                                "type": "null"
+                                            }
+                                        ]
+                                    },
+                                    "landingAnalysis": {
+                                        "oneOf": [
+                                            {
+                                                "$ref": "#/components/schemas/LandingAnalysis"
+                                            },
+                                            {
+                                                "type": "null"
+                                            }
+                                        ]
+                                    },
+                                    "flightScore": {
+                                        "oneOf": [
+                                            {
+                                                "$ref": "#/components/schemas/FlightScore"
+                                            },
+                                            {
+                                                "type": "null"
+                                            }
+                                        ]
+                                    },
+                                    "approachTrail": {
+                                        "oneOf": [
+                                            {
+                                                "type": "array",
+                                                "items": {
+                                                    "$ref": "#/components/schemas/ApproachSample"
+                                                }
+                                            },
+                                            {
+                                                "type": "null"
+                                            }
+                                        ]
+                                    },
+                                    "takeoffAnalysis": {
+                                        "oneOf": [
+                                            {
+                                                "$ref": "#/components/schemas/TakeoffAnalysis"
+                                            },
+                                            {
+                                                "type": "null"
+                                            }
+                                        ]
+                                    },
+                                    "takeoffTrail": {
+                                        "oneOf": [
+                                            {
+                                                "type": "array",
+                                                "items": {
+                                                    "$ref": "#/components/schemas/ApproachSample"
+                                                }
+                                            },
+                                            {
+                                                "type": "null"
+                                            }
+                                        ]
+                                    },
+                                    "debrief": {
+                                        "oneOf": [
+                                            {
+                                                "$ref": "#/components/schemas/FlightDebrief"
+                                            },
+                                            {
+                                                "type": "null"
+                                            }
+                                        ]
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "200 - The analyses were stored",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "required": [
+                                        "status"
+                                    ],
+                                    "properties": {
+                                        "status": {
+                                            "type": "integer",
+                                            "enum": [
+                                                200
+                                            ]
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "401 - Invalid session: missing, unknown, expired, or ended by a password change",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "$ref": "#/components/schemas/UnauthorizedError"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "403 - The pilot account was rejected (`pilot_rejected`), or its status in PILOT_STATUS_TYPES does not allow signing in, inactive or banned in the default config (`pilot_suspended`)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "$ref": "#/components/schemas/Refusal"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "404 - The PIREP does not exist or is not the pilot's (PIREP not found)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "409 - The pilot account is waiting for approval (`pilot_pending`)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "$ref": "#/components/schemas/Refusal"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "422 - The body is not a JSON object, or formatVersion is not an integer from 0 to 32767",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "500 - The database refused the row (The analyses could not be stored); the size and MySQL's error number are logged",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "options": {
+                "security": [],
+                "summary": "Flight Analyses Capability",
+                "description": "Lets clients detect whether this API stores flight analyses. The response carries no body; HEAD answers the same.",
+                "responses": {
+                    "200": {
+                        "description": "200 - The capabilities of this route",
+                        "headers": {
+                            "X-SmartCARS-Capability": {
+                                "description": "Comma-separated list of the capabilities of this route; contains flight-analyses, and verified-analyses when PHP has OpenSSL",
+                                "schema": {
+                                    "type": "string",
+                                    "example": "flight-analyses, verified-analyses"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/pireps/analyses/search": {
+            "post": {
+                "summary": "Search Flight Analyses",
+                "description": "Return the stored analyses for the given PIREPs, ordered by PIREP ID. PIREPs that are not the calling pilot's or have no stored analyses are left out, and so are ids that are not PIREP IDs. For a part that verified at upload, landingAnalysis (takeoffAnalysis) is the signed analysis; signedLandingAnalysis and signedTakeoffAnalysis give the stored signed part with payload and signature exactly as sent, or null when none was stored. A signed part being present does not mean it verified: a well-formed part is stored whether or not its checks passed, and the verified flags are not part of the answer.",
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "pirepIDs"
+                                ],
+                                "properties": {
+                                    "pirepIDs": {
+                                        "type": "array",
+                                        "maxItems": 100,
+                                        "description": "At most 100 PIREP IDs, counted after leaving out the values that are not PIREP IDs",
+                                        "items": {
+                                            "oneOf": [
+                                                {
+                                                    "type": "integer",
+                                                    "format": "int32",
+                                                    "minimum": 1
+                                                },
+                                                {
+                                                    "type": "string",
+                                                    "pattern": "^[1-9][0-9]{0,9}$"
+                                                }
+                                            ]
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "200 - The stored analyses",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "array",
+                                    "items": {
+                                        "type": "object",
+                                        "required": [
+                                            "pirepID",
+                                            "formatVersion"
+                                        ],
+                                        "properties": {
+                                            "pirepID": {
+                                                "type": "string",
+                                                "description": "The PIREP ID, as a string"
+                                            },
+                                            "formatVersion": {
+                                                "type": "integer"
+                                            },
+                                            "signedLandingAnalysis": {
+                                                "oneOf": [
+                                                    {
+                                                        "$ref": "#/components/schemas/SignedAnalysis"
+                                                    },
+                                                    {
+                                                        "type": "null"
+                                                    }
+                                                ]
+                                            },
+                                            "signedTakeoffAnalysis": {
+                                                "oneOf": [
+                                                    {
+                                                        "$ref": "#/components/schemas/SignedAnalysis"
+                                                    },
+                                                    {
+                                                        "type": "null"
+                                                    }
+                                                ]
+                                            },
+                                            "landingAnalysis": {
+                                                "oneOf": [
+                                                    {
+                                                        "$ref": "#/components/schemas/LandingAnalysis"
+                                                    },
+                                                    {
+                                                        "type": "null"
+                                                    }
+                                                ]
+                                            },
+                                            "flightScore": {
+                                                "oneOf": [
+                                                    {
+                                                        "$ref": "#/components/schemas/FlightScore"
+                                                    },
+                                                    {
+                                                        "type": "null"
+                                                    }
+                                                ]
+                                            },
+                                            "approachTrail": {
+                                                "oneOf": [
+                                                    {
+                                                        "type": "array",
+                                                        "items": {
+                                                            "$ref": "#/components/schemas/ApproachSample"
+                                                        }
+                                                    },
+                                                    {
+                                                        "type": "null"
+                                                    }
+                                                ]
+                                            },
+                                            "takeoffAnalysis": {
+                                                "oneOf": [
+                                                    {
+                                                        "$ref": "#/components/schemas/TakeoffAnalysis"
+                                                    },
+                                                    {
+                                                        "type": "null"
+                                                    }
+                                                ]
+                                            },
+                                            "takeoffTrail": {
+                                                "oneOf": [
+                                                    {
+                                                        "type": "array",
+                                                        "items": {
+                                                            "$ref": "#/components/schemas/ApproachSample"
+                                                        }
+                                                    },
+                                                    {
+                                                        "type": "null"
+                                                    }
+                                                ]
+                                            },
+                                            "debrief": {
+                                                "oneOf": [
+                                                    {
+                                                        "$ref": "#/components/schemas/FlightDebrief"
+                                                    },
+                                                    {
+                                                        "type": "null"
+                                                    }
+                                                ]
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "401 - Invalid session: missing, unknown, expired, or ended by a password change",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "$ref": "#/components/schemas/UnauthorizedError"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "422 - pirepIDs is missing or has more than 100 entries",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "403 - The pilot account was rejected (`pilot_rejected`), or its status in PILOT_STATUS_TYPES does not allow signing in, inactive or banned in the default config (`pilot_suspended`)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "$ref": "#/components/schemas/Refusal"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "409 - The pilot account is waiting for approval (`pilot_pending`)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "$ref": "#/components/schemas/Refusal"
+                                }
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "500 - The analyses could not be read",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "options": {
+                "security": [],
+                "summary": "Flight Analyses Search Capability",
+                "description": "Lets clients detect whether this API stores flight analyses. The response carries no body; HEAD answers the same.",
+                "responses": {
+                    "200": {
+                        "description": "200 - The capabilities of this route",
+                        "headers": {
+                            "X-SmartCARS-Capability": {
+                                "description": "Comma-separated list of the capabilities of this route; contains flight-analyses, and verified-analyses when PHP has OpenSSL",
+                                "schema": {
+                                    "type": "string",
+                                    "example": "flight-analyses, verified-analyses"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     },
     "components": {
@@ -3220,7 +4061,7 @@
                     },
                     "code": {
                         "type": "string",
-                        "description": "One of pilot_pending, pilot_rejected, pilot_suspended, too_many_attempts, booking_not_found, booking_limit, booking_failed, flight_already_booked, invalid_request, unknown_airport, no_active_flight, flight_already_filed, flight_busy. booking_failed and flight_busy are this module's own"
+                        "description": "One of pilot_pending, pilot_rejected, pilot_suspended, too_many_attempts, booking_not_found, booking_limit, booking_failed, flight_already_booked, invalid_request, unknown_airport, unknown_departure_airport, unknown_arrival_airport, free_flights_disabled, diversion_disabled, aircraft_not_available, aircraft_not_allowed, start_in_progress, no_active_flight, flight_not_in_progress, flight_already_filed, flight_busy. booking_failed and flight_busy are this module's own"
                     }
                 }
             },
@@ -3234,6 +4075,331 @@
                         "additionalProperties": {
                             "type": "string"
                         }
+                    }
+                }
+            },
+            "SignedAnalysis": {
+                "type": "object",
+                "description": "A signed analysis part as sent. Its presence in a stored row or a search answer does not mean it verified.",
+                "required": [
+                    "payload",
+                    "signature"
+                ],
+                "properties": {
+                    "payload": {
+                        "type": "string",
+                        "description": "The JSON text smartCARS signed, exactly as sent; it is never parsed and re-serialized before the signature is checked"
+                    },
+                    "signature": {
+                        "type": "string",
+                        "description": "Base64 RSASSA-PKCS1-v1_5 SHA-256 signature over the UTF-8 bytes of smartcars-analysis-v1. followed by payload"
+                    }
+                }
+            },
+            "LandingAnalysis": {
+                "type": "object",
+                "description": "smartCARS landing analysis (LandingAnalysisSchema in the app). Stored as JSON; only the fields named here are read by this API, the rest is passed through.",
+                "required": [
+                    "runway",
+                    "touchdown",
+                    "overall"
+                ],
+                "additionalProperties": true,
+                "properties": {
+                    "runway": {
+                        "type": "object",
+                        "additionalProperties": true,
+                        "properties": {
+                            "icao": {
+                                "type": "string"
+                            },
+                            "name": {
+                                "type": "string"
+                            },
+                            "endHeadingTrueDeg": {
+                                "type": "number"
+                            },
+                            "lengthM": {
+                                "type": "number"
+                            },
+                            "ldaM": {
+                                "type": "number",
+                                "description": "Landing distance available"
+                            },
+                            "displacedThresholdM": {
+                                "type": "number"
+                            },
+                            "surface": {
+                                "type": "string"
+                            },
+                            "surfaceCondition": {
+                                "type": "string",
+                                "enum": [
+                                    "unknown",
+                                    "normal",
+                                    "wet",
+                                    "icy",
+                                    "snow"
+                                ]
+                            },
+                            "sunElevationDeg": {
+                                "type": "number"
+                            },
+                            "elevationM": {
+                                "type": [
+                                    "number",
+                                    "null"
+                                ]
+                            }
+                        }
+                    },
+                    "touchdown": {
+                        "type": "object",
+                        "additionalProperties": true,
+                        "required": [
+                            "rateFpm"
+                        ],
+                        "properties": {
+                            "rateFpm": {
+                                "type": "number",
+                                "description": "Stored in smartCARS3_FlightAnalyses.touchdownRateFpm"
+                            },
+                            "firmestRateFpm": {
+                                "type": "number"
+                            },
+                            "gForce": {
+                                "type": "number"
+                            },
+                            "iasKt": {
+                                "type": "number"
+                            },
+                            "gsKt": {
+                                "type": "number"
+                            },
+                            "pitchDeg": {
+                                "type": "number"
+                            },
+                            "bankDeg": {
+                                "type": "number"
+                            },
+                            "distanceFromThresholdM": {
+                                "type": "number",
+                                "description": "Signed; negative = short of the (displaced) threshold"
+                            }
+                        }
+                    },
+                    "overall": {
+                        "type": "string",
+                        "enum": [
+                            "excellent",
+                            "good",
+                            "fair",
+                            "poor"
+                        ],
+                        "description": "Stored in smartCARS3_FlightAnalyses.landingGrade when printable ASCII of at most 32 characters"
+                    }
+                }
+            },
+            "FlightScore": {
+                "type": "object",
+                "description": "smartCARS flight score (FlightScoreSchema in the app): rule deductions plus the landing blend.",
+                "required": [
+                    "initial",
+                    "current",
+                    "penalties",
+                    "reliableFields",
+                    "landingPct",
+                    "blended"
+                ],
+                "additionalProperties": true,
+                "properties": {
+                    "initial": {
+                        "type": "number"
+                    },
+                    "current": {
+                        "type": "number",
+                        "description": "initial minus every deduction, at least 0"
+                    },
+                    "penalties": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "reliableFields": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    "landingPct": {
+                        "type": [
+                            "number",
+                            "null"
+                        ],
+                        "description": "Landing performance out of 100; null before the landing is scored"
+                    },
+                    "blended": {
+                        "type": "number",
+                        "description": "60% flight score + 40% landing performance. Stored in smartCARS3_FlightAnalyses.flightScore"
+                    }
+                }
+            },
+            "ApproachSample": {
+                "type": "object",
+                "description": "One sample of the approach or takeoff trail (ApproachSampleSchema in the app).",
+                "additionalProperties": true,
+                "properties": {
+                    "elapsedTimeSec": {
+                        "type": "number"
+                    },
+                    "latLon": {
+                        "type": "object",
+                        "properties": {
+                            "latitude": {
+                                "type": "number"
+                            },
+                            "longitude": {
+                                "type": "number"
+                            }
+                        }
+                    },
+                    "altAglFt": {
+                        "type": "number"
+                    },
+                    "altMslFt": {
+                        "type": "number"
+                    },
+                    "pitchDeg": {
+                        "type": "number"
+                    },
+                    "bankDeg": {
+                        "type": "number"
+                    },
+                    "vsFpm": {
+                        "type": "number"
+                    },
+                    "iasKt": {
+                        "type": "number"
+                    },
+                    "gsKt": {
+                        "type": "number"
+                    },
+                    "headingTrue": {
+                        "type": "number"
+                    },
+                    "headingMag": {
+                        "type": "number"
+                    },
+                    "onGround": {
+                        "type": "boolean"
+                    },
+                    "gForce": {
+                        "type": "number"
+                    },
+                    "windDirDeg": {
+                        "type": "number"
+                    },
+                    "windSpdKt": {
+                        "type": "number"
+                    }
+                }
+            },
+            "TakeoffAnalysis": {
+                "type": "object",
+                "description": "smartCARS takeoff analysis (TakeoffAnalysisSchema in the app). Stored as JSON and passed through.",
+                "additionalProperties": true,
+                "properties": {
+                    "window": {
+                        "type": "object",
+                        "properties": {
+                            "startElapsedSec": {
+                                "type": "number"
+                            },
+                            "endElapsedSec": {
+                                "type": "number"
+                            }
+                        }
+                    },
+                    "runway": {
+                        "type": [
+                            "object",
+                            "null"
+                        ],
+                        "additionalProperties": true
+                    }
+                }
+            },
+            "FlightDebrief": {
+                "type": "object",
+                "description": "smartCARS flight debrief record (FlightDebriefRecordSchema in the app). Stored as JSON and passed through.",
+                "required": [
+                    "version",
+                    "source",
+                    "story"
+                ],
+                "additionalProperties": true,
+                "properties": {
+                    "version": {
+                        "type": "integer",
+                        "enum": [
+                            1
+                        ]
+                    },
+                    "source": {
+                        "type": "string",
+                        "description": "'tracker' or 'pirep'"
+                    },
+                    "derivationVersion": {
+                        "type": [
+                            "number",
+                            "null"
+                        ]
+                    },
+                    "story": {
+                        "type": "object",
+                        "additionalProperties": true
+                    },
+                    "departure": {
+                        "type": "object",
+                        "additionalProperties": true
+                    },
+                    "arrival": {
+                        "type": "object",
+                        "additionalProperties": true
+                    },
+                    "aircraft": {
+                        "type": "object",
+                        "additionalProperties": true
+                    },
+                    "flight": {
+                        "type": "object",
+                        "additionalProperties": true
+                    },
+                    "distanceNm": {
+                        "type": [
+                            "number",
+                            "null"
+                        ]
+                    },
+                    "blockTimeSec": {
+                        "type": [
+                            "number",
+                            "null"
+                        ]
+                    },
+                    "airTimeSec": {
+                        "type": [
+                            "number",
+                            "null"
+                        ]
+                    },
+                    "fuelUsedLbs": {
+                        "type": [
+                            "number",
+                            "null"
+                        ]
                     }
                 }
             }
