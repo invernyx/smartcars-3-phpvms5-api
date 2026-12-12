@@ -959,7 +959,8 @@
                                 "properties": {
                                     "number": {
                                         "type": "string",
-                                        "pattern": "^[A-Z]{3}[A-Z0-9]{1,}$"
+                                        "pattern": "^[A-Za-z0-9-]+$",
+                                        "description": "Letters, digits or hyphens after trimming; any other character answers 422 invalid_request. A three-letter prefix that is an enabled airline's code names the airline, any other three-letter prefix is dropped and the flight filed under the site's first enabled airline"
                                     },
                                     "departure": {
                                         "type": "string",
@@ -974,7 +975,8 @@
                                         "items": {
                                             "type": "string",
                                             "pattern": "^((0?[1-9]|[1-2]\\d|3[0-6])[LCR]?)|([A-Z]{5})|([A-Z]{3})|([A-Z]{1-3})$"
-                                        }
+                                        },
+                                        "description": "The planned route as a list of waypoints, stored on the charter's schedule. Waypoints that are not printable ASCII or that hold a quote, a double quote, a backslash or a backtick are left out of the route phpVMS stores, and the case is logged"
                                     },
                                     "aircraft": {
                                         "type": "string",
@@ -1088,7 +1090,7 @@
                         }
                     },
                     "422": {
-                        "description": "422 - The departure or arrival airport is unknown (`unknown_airport`), or the aircraft does not exist or is disabled, or the site has no enabled airline (`invalid_request`)",
+                        "description": "422 - The number holds characters other than letters, digits or hyphens, the aircraft does not exist or is disabled, or the site has no enabled airline (`invalid_request`), or the departure or arrival airport is unknown (`unknown_airport`)",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -1290,7 +1292,7 @@
         "/flights/update": {
             "post": {
                 "summary": "Update Flight",
-                "description": "Update a booked, created or free flight. With a uuid that names one of the pilot's flights, bidID is optional; a uuid sent with the bidID of another booking answers 404 no_active_flight. Without a uuid, the flight is found by bidID: the newest open flight of that booking, else the booking alone (a flight started before this version). A filed or cancelled flight answers an empty 200 and nothing changes. While the flight is diverted, the ACARS map shows the diversion airport as the arrival and, in the airborne phases (take off to go around), Diverted as the phase; Paused and the ground phases keep their own text. The ACARS client is named from the User-Agent (see flights/complete). Values phpVMS 5 has no column for are ignored: simVersion, ias, verticalSpeed, altitudeAgl, mach, headingTrue, headingMagnetic, pitch, bank, transponder, autopilot, fuelFlow, fuel, simTime, flightTime, distanceFlown, and any other value not described here",
+                "description": "Update a booked, created or free flight. With a uuid that names one of the pilot's flights, bidID is optional; a uuid sent with the bidID of another booking answers 404 no_active_flight. A uuid the module does not know for this pilot, sent with a bidID, carries on by that booking. Without a uuid, the flight is found by bidID: the newest open flight of that booking, else the booking alone (a flight started before this version). A filed or cancelled flight answers an empty 200 and nothing changes. While the flight is diverted, the ACARS map shows the diversion airport as the arrival and, in the airborne phases (take off to go around), Diverted as the phase; Paused and the ground phases keep their own text. The ACARS client is named from the User-Agent (see flights/complete). Values phpVMS 5 has no column for are ignored: simVersion, ias, verticalSpeed, altitudeAgl, mach, headingTrue, headingMagnetic, pitch, bank, transponder, autopilot, fuelFlow, fuel, simTime, flightTime, distanceFlown, and any other value not described here",
                 "requestBody": {
                     "content": {
                         "application/json": {
@@ -1572,7 +1574,7 @@
         "/flights/cancel": {
             "post": {
                 "summary": "Cancel Flight",
-                "description": "Cancel an ongoing flight. With a uuid that names one of the pilot's flights, bidID is optional; a uuid sent with the bidID of another booking answers 404 no_active_flight. Without a uuid, the flight is found by bidID: the newest open flight of that booking, else the booking alone (a flight started before this version). A uuid alone is enough; a uuid the module does not know for this pilot answers 200 and changes nothing. A cancelled booked flight keeps its booking. A call that sends a bidID keeps the answers of earlier 2.0.0 builds: when the booking was removed meanwhile, 409 flight_already_filed if it was filed, else 404 no_active_flight",
+                "description": "Cancel an ongoing flight. With a uuid that names one of the pilot's flights, bidID is optional; a uuid sent with the bidID of another booking answers 404 no_active_flight. A uuid the module does not know for this pilot, sent with a bidID, carries on by that booking. Without a uuid, the flight is found by bidID: the newest open flight of that booking, else the booking alone (a flight started before this version). A uuid alone is enough; a uuid the module does not know for this pilot answers 200 and changes nothing. A uuid cancels only the flight it names, even when its booking holds another flight started since; a bidID alone cancels the booking's open flights. A cancelled booked flight keeps its booking. A call that sends a bidID keeps the answers of earlier 2.0.0 builds: when the booking was removed meanwhile, 409 flight_already_filed if it was filed, else 404 no_active_flight",
                 "requestBody": {
                     "content": {
                         "application/json": {
@@ -1678,7 +1680,7 @@
         "/flights/complete": {
             "post": {
                 "summary": "Complete Flight",
-                "description": "Complete and file a PIREP for an ongoing flight. With a uuid that names one of the pilot's flights, bidID is optional; a uuid sent with the bidID of another booking answers 404 no_active_flight. Without a uuid, the flight is found by bidID: the newest open flight of that booking, else the booking alone (a flight started before this version). A diverted flight is filed at the diversion airport, with a pilot comment Diverted from X to Y and the planned arrival kept in the module's table; its finances stay those of the planned schedule. A free flight is filed under the airline its flight number names (a three-letter prefix that is an enabled airline's code), else under the site's first enabled airline with the whole number, and paid like a charter (a temporary disabled schedule of type H at the charter price per passenger), unless its code and number match one of the site's schedules, whose type and price then apply. The module checks the PIREP phpVMS answers is a new PIREP of this pilot and filing; when phpVMS's insert failed, the call answers 500, the bookings are put back and the flight stays open. The PIREP's source names the client: smartCARS 3, unless the User-Agent is smartCARS/<major> with major 4 or later, then smartCARS <major>, followed by the User-Agent comment in parentheses (1 to 20 letters, digits, spaces, '.', '-' or '_', starting with a letter or digit) shortened to fit phpVMS's 25-character column. The optional values below are stored, each one only when valid and storable, in the module's own table, keyed by the PIREP; phpVMS 5's pages do not show them. When phpVMS takes the filing as a duplicate and the earlier PIREP is answered, nothing of this filing is written onto it",
+                "description": "Complete and file a PIREP for an ongoing flight. With a uuid that names one of the pilot's flights, bidID is optional; a uuid sent with the bidID of another booking answers 404 no_active_flight. A uuid the module does not know for this pilot, sent with a bidID, carries on by that booking. Without a uuid, the flight is found by bidID: the newest open flight of that booking, else the booking alone (a flight started before this version). A diverted flight is filed at the diversion airport, with a pilot comment Diverted from X to Y and the planned arrival kept in the module's table; its finances stay those of the planned schedule. A free flight is filed under the airline its flight number names (a three-letter prefix that is an enabled airline's code), else under the site's first enabled airline with the whole number, and paid like a charter (a temporary disabled schedule of type H at the charter price per passenger), unless its code and number match one of the site's schedules, whose type and price then apply. The module checks the PIREP phpVMS answers is a new PIREP of this pilot and filing; when phpVMS's insert failed, the call answers 500, the bookings are put back and the flight stays open. The PIREP's source names the client: smartCARS 3, unless the User-Agent is smartCARS/<major> with major 4 or later, then smartCARS <major>, followed by the User-Agent comment in parentheses (1 to 20 letters, digits, spaces, '.', '-' or '_', starting with a letter or digit) shortened to fit phpVMS's 25-character column. The optional values below are stored, each one only when valid and storable, in the module's own table, keyed by the PIREP; phpVMS 5's pages do not show them. When phpVMS takes the filing as a duplicate and the earlier PIREP is answered, nothing of this filing is written onto it",
                 "requestBody": {
                     "content": {
                         "application/json": {
@@ -1740,7 +1742,8 @@
                                         "items": {
                                             "type": "string",
                                             "pattern": "^((0?[1-9]|[1-2]\\d|3[0-6])[LCR]?)|([A-Z]{5})|([A-Z]{3})|([A-Z]{1-3})$"
-                                        }
+                                        },
+                                        "description": "The route flown as a list of waypoints. Waypoints that are not printable ASCII or that hold a quote, a double quote, a backslash or a backtick are left out of the route phpVMS stores, and the case is logged"
                                     },
                                     "flightLog": {
                                         "type": "string",
@@ -1829,7 +1832,7 @@
                                         "type": "string",
                                         "minLength": 1,
                                         "maxLength": 10,
-                                        "description": "Optional, free flights only. The flight number, replacing the one the flight was started with; one that is not 1 to 10 printable ASCII characters after trimming is ignored"
+                                        "description": "Optional, free flights only. The flight number, replacing the one the flight was started with; one that is not 1 to 10 letters, digits or hyphens after trimming is ignored and logged"
                                     }
                                 }
                             }
@@ -1838,7 +1841,7 @@
                 },
                 "responses": {
                     "200": {
-                        "description": "200 - The flight was filed; a retried call for a filed flight answers the same PIREP",
+                        "description": "200 - The flight was filed; a retried call for a filed flight answers the same PIREP (a free flight's is found by its tracking ID)",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -2070,6 +2073,9 @@
                                 }
                             }
                         }
+                    },
+                    "500": {
+                        "description": "500 - The flight could not be checked, or the diversion could not be saved"
                     }
                 }
             },
@@ -2111,7 +2117,8 @@
                                         "type": "string",
                                         "minLength": 1,
                                         "maxLength": 10,
-                                        "description": "1 to 10 printable ASCII characters after trimming. Split at filing: a three-letter prefix that is an enabled airline's code names the airline, else the whole number is filed under the site's first enabled airline"
+                                        "description": "1 to 10 letters, digits or hyphens after trimming; anything else answers 422 invalid_request. Split at filing: a three-letter prefix that is an enabled airline's code names the airline, else the whole number is filed under the site's first enabled airline",
+                                        "pattern": "^[A-Za-z0-9-]{1,10}$"
                                     },
                                     "departure": {
                                         "type": "string",
