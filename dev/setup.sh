@@ -16,7 +16,7 @@ if [ ! -f "$SITE_DIR/core/codon.config.php" ]; then
         | tar -xz -C "$SITE_DIR" --strip-components=1
 fi
 
-mkdir -p "$STATE_DIR/overrides" "$STATE_DIR/logs" "$SITE_DIR/smartcars"
+mkdir -p "$STATE_DIR/overrides" "$STATE_DIR/logs" "$STATE_DIR/releases" "$SITE_DIR/smartcars"
 # The web server writes the PHP error log there as another user.
 chmod a+rwx "$STATE_DIR/logs"
 
@@ -65,6 +65,9 @@ set_error_handler(function ($level, $message, $file) {
 
 // The module trusts its test key files only where this is true; a check turns it off with the live-site file (dev/checks/lib.sh).
 define('SMARTCARS_DEV_SITE', !file_exists('/var/www/overrides/live-site'));
+
+// The module's updater reads releases from the fake GitHub the checks drive (dev/checks/fake-github.php), only where SMARTCARS_DEV_SITE is true.
+define('SMARTCARS_DEV_RELEASE_SOURCE', 'http://web/smartcars-dev/fake-github.php/repos/invernyx/smartcars-3-phpvms5-api/releases/latest');
 
 // The checks read the module's log lines from this file (dev/checks/lib.sh expect_log).
 ini_set('log_errors', '1');

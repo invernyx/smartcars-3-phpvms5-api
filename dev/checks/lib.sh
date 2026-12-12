@@ -242,3 +242,34 @@ set_module_config() {
 clear_module_config() {
     rm -f "$MODULE_CONFIG_FILE"
 }
+
+AUTO_UPDATE_LOCK_SQL="CONCAT('smartcars_', LEFT(MD5(DATABASE()), 8), '_auto_update')"
+FAKE_GITHUB_URL="${MODULE_URL%/smartcars/*}/smartcars-dev/fake-github.php"
+
+# What the dev site's fake GitHub answers from now on (dev/checks/fake-github.php); no argument: no release.
+fake_github() {
+    local answer body="${1:-}"
+    [ -n "$body" ] || body='{}'
+    answer=$(curl -s -X POST -H 'Content-Type: application/json' --data "$body" "$FAKE_GITHUB_URL/admin")
+    if ! printf '%s' "$answer" | jq -e '.hits' >/dev/null 2>&1; then
+        echo "fake_github: $FAKE_GITHUB_URL/admin answered: $answer" >&2
+        exit 2
+    fi
+}
+
+fake_github_hits() {
+    curl -s "$FAKE_GITHUB_URL/admin" | jq -r ".hits.$1"
+}
+
+# The update runs after the nudge's 202: wait until it released its lock and wrote its result.
+wait_for_auto_update() {
+    local _
+    for _ in $(seq 1 600); do
+        if [ "$(sql "SELECT IS_USED_LOCK($AUTO_UPDATE_LOCK_SQL) IS NULL AND (SELECT COUNT(*) FROM smartCARS3_AutoUpdate WHERE id = 1 AND lastResult IS NOT NULL) = 1")" = 1 ]; then
+            return 0
+        fi
+        sleep 0.1
+    done
+    fail "the update did not end within 60 s"
+    return 1
+}

@@ -47,6 +47,10 @@ services:
       - ./checks/sign-nudge.php:/var/www/html/smartcars-dev/sign-nudge.php:ro
       - ./checks/module-verifier-samples-check.php:/var/www/html/smartcars-dev/module-verifier-samples-check.php:ro
       - ./checks/module-verifier-samples:/var/www/module-verifier-samples:ro
+      # The fake GitHub the dev site's updater reads releases from, and the test releases dev/build-test-releases.sh builds for it.
+      - ./checks/fake-github.php:/var/www/html/smartcars-dev/fake-github.php:ro
+      - ./checks/auto-update-source-check.php:/var/www/html/smartcars-dev/auto-update-source-check.php:ro
+      - ./.phpvms/releases:/var/www/releases:ro
       - ./checks/sign-request.php:/var/www/html/smartcars-dev/sign-request.php:ro
       - ./checks/airline-samples-check.php:/var/www/html/smartcars-dev/airline-samples-check.php:ro
       - ./checks/script-url-check.php:/var/www/html/smartcars-dev/script-url-check.php:ro
@@ -74,5 +78,6 @@ services:
       - ./.phpvms/overrides:/overrides
       - ./.phpvms/site/smartcars:/module-root
       - ./.phpvms/logs:/logs:ro
+      - ./.phpvms/releases:/releases:ro
       # registration.sh drops a phpVMS module listening to the registration events here for its own run.
       - ./.phpvms/site/core/modules:/site-modules

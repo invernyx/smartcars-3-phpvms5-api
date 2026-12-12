@@ -24,6 +24,9 @@ nudged_seconds_ago() {
 
 send_nudge() {
     request POST auto-update "$NUDGE_BODY" "" "${NUDGE_HEADERS[@]}"
+    if [ "$STATUS" = 202 ]; then
+        wait_for_auto_update
+    fi
 }
 
 expect_capability_listed() {
@@ -42,6 +45,8 @@ expect_no_nudge_recorded() {
 
 # The first module request that opens the database creates the state table.
 login 1 password >/dev/null
+# Every update these nudges start asks the fake GitHub, which has no release.
+fake_github
 
 check "auto-update is off by default: not listed, a signed nudge answers 200 and records nothing"
 reset_auto_update
@@ -85,7 +90,7 @@ age=$(last_nudge_age)
 if [ -z "$age" ] || [ "$age" -lt 0 ] || [ "$age" -gt 5 ]; then
     fail "lastNudgeAt is not now: age ${age:-<none>}"
 fi
-[ "$(sql 'SELECT lastResult FROM smartCARS3_AutoUpdate WHERE id = 1')" = started ] || fail "the last result is not started: $(auto_update_state)"
+[ "$(sql 'SELECT lastResult FROM smartCARS3_AutoUpdate WHERE id = 1')" = 'skipped: no release published' ] || fail "the update did not run to its result: $(auto_update_state)"
 expect_log 'smartCARS: auto-update started'
 expect_no_log "$NUDGE_SIGNATURE"
 expect_no_log "$NUDGE_BODY"
@@ -127,6 +132,7 @@ for round in 1 2 3 4 5; do
             --data "$NUDGE_BODY" "$MODULE_URL/auto-update" > "/tmp/nudge-race-$copy" &
     done
     wait
+    wait_for_auto_update
     statuses=$(sort /tmp/nudge-race-1 /tmp/nudge-race-2 | tr '\n' ' ')
     if [ "$statuses" != "202 429 " ]; then
         fail "round $round answered $statuses"

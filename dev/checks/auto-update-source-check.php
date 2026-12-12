@@ -1,0 +1,65 @@
+<?php
+// Dev site only: asks the module's updater where it reads releases from and which addresses it would
+// download from, as the dev site (dev=1) or as a live site that still holds the dev constant (dev=0), and
+// runs its HTTP client, with curl and with PHP streams, against the fake GitHub's redirects and oversized
+// answers (dev/checks/fake-github.php).
+
+const MODULE_DIR = '/var/www/html/smartcars';
+const MAX_BYTES = 10485760;
+const TIMEOUT_SEC = 20;
+const MAX_REDIRECTS = 5;
+
+header('Content-Type: application/json');
+$version = isset($_GET['v']) && is_string($_GET['v']) && preg_match('/\A[0-9]+\.[0-9]+\.[0-9]+\z/', $_GET['v']) === 1 ? $_GET['v'] : null;
+$release = isset($_GET['release']) && is_string($_GET['release']) && preg_match('/\A[0-9]+\.[0-9]+\.[0-9]+\z/', $_GET['release']) === 1 ? $_GET['release'] : null;
+if ($version === null || $release === null) {
+    http_response_code(500);
+    echo json_encode(array('error' => 'no version or no release given'));
+    exit;
+}
+$fake = 'http://' . $_SERVER['HTTP_HOST'] . dirname($_SERVER['SCRIPT_NAME']) . '/fake-github.php';
+define('SMARTCARS_DEV_RELEASE_SOURCE', $fake . '/repos/invernyx/smartcars-3-phpvms5-api/releases/latest');
+define('SMARTCARS_DEV_SITE', isset($_GET['dev']) && $_GET['dev'] === '1');
+require_once MODULE_DIR . '/' . $version . '/handlers/phpvms5/assets/auto-update.php';
+
+$addresses = array(
+    'https://api.github.com/repos/invernyx/smartcars-3-phpvms5-api/releases/latest',
+    'https://github.com/invernyx/smartcars-3-phpvms5-api/releases/download/v1.0.0/a.zip',
+    'https://release-assets.githubusercontent.com/a?sig=b%3D&c=d',
+    'https://GitHub.com/a',
+    'http://github.com/a',
+    'https://github.com:8443/a',
+    'https://evilgithub.com/a',
+    'https://github.com.evil.example/a',
+    'https://evil.example/github.com',
+    'https://evil.example/?github.com',
+    'https://github.com@evil.example/a',
+    'https://evil.example#@github.com/a',
+    'https://github.com\\@evil.example/a',
+    'https://evil.example\\.github.com/a',
+    'https://githubusercontent.com.evil.example/a',
+    'ftp://github.com/a',
+    'file:///etc/passwd',
+    '//github.com/a',
+    $fake . '/asset/good/' . $release . '/a.zip',
+    'http://localhost/smartcars-dev/fake-github.php/asset/good/' . $release . '/a.zip',
+);
+$allowed = array();
+foreach ($addresses as $address) {
+    $allowed[$address] = isAutoUpdateSourceUrl($address);
+}
+
+$fetches = array();
+$asset = '/' . $release . '/smartcars-phpvms5-api-' . $release . '.zip';
+foreach (array('curl', 'streams') as $client) {
+    foreach (array('good', 'redirect', 'redirect-relative', 'hops-5', 'hops-6', 'redirect-foreign', 'big', 'big-length') as $variant) {
+        try {
+            $answer = autoUpdateHttpGet($fake . '/asset/' . $variant . $asset, 'application/octet-stream', TIMEOUT_SEC, MAX_BYTES, null, 'isAutoUpdateSourceUrl', MAX_REDIRECTS, $client);
+            $fetches[$client . ' ' . $variant] = 'answered ' . $answer['status'] . ' with ' . strlen($answer['body']) . ' bytes';
+        } catch (AutoUpdateFailure $e) {
+            $fetches[$client . ' ' . $variant] = 'refused: ' . $e->getMessage();
+        }
+    }
+}
+
+echo json_encode(array('releaseUrl' => autoUpdateReleaseUrl(), 'allowed' => $allowed, 'fetches' => $fetches));

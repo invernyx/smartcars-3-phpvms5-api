@@ -107,20 +107,27 @@ function moduleFolderUrlPath($moduleFolder, $siteRoot)
     return '/' . substr($module, strlen($root));
 }
 
-function moduleScriptUrl()
+// The script URL as written, with its scheme: the scriptUrl setting, else phpVMS's SITE_URL and the module
+// folder's path under the phpVMS root. Null when neither tells it.
+function moduleScriptUrlAsWritten()
 {
     $url = scriptUrlSetting();
-    if ($url === '') {
-        if (!defined('SITE_URL') || !is_string(SITE_URL) || !defined('SITE_ROOT')) {
-            return null;
-        }
-        $folderPath = moduleFolderUrlPath(dirname(__DIR__, 4), SITE_ROOT);
-        if ($folderPath === null) {
-            return null;
-        }
-        $url = rtrim(trim(SITE_URL), '/') . $folderPath . SCRIPT_URL_HANDLER_PATH;
+    if ($url !== '') {
+        return $url;
     }
-    return canonicalScriptUrl($url);
+    if (!defined('SITE_URL') || !is_string(SITE_URL) || !defined('SITE_ROOT')) {
+        return null;
+    }
+    $folderPath = moduleFolderUrlPath(dirname(__DIR__, 4), SITE_ROOT);
+    if ($folderPath === null) {
+        return null;
+    }
+    return rtrim(trim(SITE_URL), '/') . $folderPath . SCRIPT_URL_HANDLER_PATH;
+}
+
+function moduleScriptUrl()
+{
+    return canonicalScriptUrl(moduleScriptUrlAsWritten());
 }
 
 // The dev site mounts a test key beside smartcars-config.php, trusted there only (isDevSite). The release

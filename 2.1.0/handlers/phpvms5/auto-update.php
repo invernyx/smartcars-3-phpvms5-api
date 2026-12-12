@@ -43,5 +43,9 @@ try {
 } catch (Throwable $e) {
     error_log('smartCARS: the auto-update failed: ' . get_class($e));
 }
-releaseAutoUpdateLock($database);
+try {
+    releaseAutoUpdateLock($database);
+} catch (Throwable $e) {
+    // The server closed the connection during the update, which released the lock with it.
+}
 exit;
