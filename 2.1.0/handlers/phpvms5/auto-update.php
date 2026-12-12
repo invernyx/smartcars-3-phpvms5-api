@@ -7,16 +7,18 @@ if (!autoUpdateEnabled()) {
 }
 
 $unsupportedReason = autoUpdateUnsupportedReason();
-// Without OpenSSL no nudge can be verified, so that reason is recorded for any caller; it only states the host's own lack.
-if ($unsupportedReason !== AUTO_UPDATE_UNSUPPORTED_OPENSSL) {
-    $nudgeTimestamp = isset($_SERVER['HTTP_X_SMARTCARS_TIMESTAMP']) ? (string) $_SERVER['HTTP_X_SMARTCARS_TIMESTAMP'] : '';
-    $nudgeSignature = isset($_SERVER['HTTP_X_SMARTCARS_SIGNATURE']) ? (string) $_SERVER['HTTP_X_SMARTCARS_SIGNATURE'] : '';
-    if (!isNudgeTimestampFresh($nudgeTimestamp, time())) {
-        error(401, 'Invalid or stale timestamp');
-    }
-    if (!nudgeSignatureVerifies($nudgeTimestamp, $signedRawBody, $nudgeSignature)) {
-        error(401, 'Invalid signature');
-    }
+// Without OpenSSL no nudge can be verified, so nothing is written for it.
+if ($unsupportedReason === AUTO_UPDATE_UNSUPPORTED_OPENSSL) {
+    echo json_encode(array('message' => 'Auto-update is not supported on this server (' . $unsupportedReason . ')'));
+    exit;
+}
+$nudgeTimestamp = isset($_SERVER['HTTP_X_SMARTCARS_TIMESTAMP']) ? (string) $_SERVER['HTTP_X_SMARTCARS_TIMESTAMP'] : '';
+$nudgeSignature = isset($_SERVER['HTTP_X_SMARTCARS_SIGNATURE']) ? (string) $_SERVER['HTTP_X_SMARTCARS_SIGNATURE'] : '';
+if (!isNudgeTimestampFresh($nudgeTimestamp, time())) {
+    error(401, 'Invalid or stale timestamp');
+}
+if (!nudgeSignatureVerifies($nudgeTimestamp, $signedRawBody, $nudgeSignature)) {
+    error(401, 'Invalid signature');
 }
 
 try {

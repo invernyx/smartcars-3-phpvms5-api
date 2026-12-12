@@ -184,8 +184,13 @@ function answerNudgeAndDetach()
 {
     $body = json_encode(array('message' => 'Update started'));
     ignore_user_abort(true);
-    // @: a host that forbids changing the limit warns; the update then runs within the host's limit.
+    // @ here and below: a host that forbids the change warns; the defaults then apply.
     @set_time_limit(AUTO_UPDATE_TIME_LIMIT_SEC);
+    // Compression would change the length the Content-Length below announces.
+    @ini_set('zlib.output_compression', '0');
+    if (function_exists('apache_setenv')) {
+        @apache_setenv('no-gzip', '1');
+    }
     http_response_code(202);
     header('Connection: close');
     header('Content-Length: ' . strlen($body));

@@ -1,7 +1,8 @@
 <?php
 // Dev site only: runs the samples Convex wrote (infra/convex's module-verifier:samples) through the module's
 // analysis verifier, which must answer what each sample expects, and through its nudge verifier, which must
-// accept the sample nudge with the sample key only and refuse every analysis signature.
+// accept the sample nudge with the sample key only and refuse every analysis signature. It also answers the
+// version installedModuleVersion reads from api.php, which the check compares with the version GET / serves.
 
 const SAMPLES_FILE = '/var/www/module-verifier-samples/samples.json';
 const MODULE_DIR = '/var/www/html/smartcars';
@@ -77,4 +78,4 @@ foreach ($samples->cases as $case) {
     }
 }
 
-echo json_encode(array('cases' => count($samples->cases), 'nudgesVerified' => $nudgesVerified, 'failures' => $failures));
+echo json_encode(array('installedVersion' => installedModuleVersion(), 'cases' => count($samples->cases), 'nudgesVerified' => $nudgesVerified, 'failures' => $failures));

@@ -199,6 +199,28 @@ send_nudge
 expect_status 202
 expect_log 'smartcars-nudge-test-key.pem is trusted on this dev site'
 
+check "a nudge while an update holds the lock answers 429 and writes nothing"
+reset_auto_update
+set_module_config "'autoUpdate' => true"
+lock_name="CONCAT('smartcars_', LEFT(MD5(DATABASE()), 8), '_auto_update')"
+sql "SELECT GET_LOCK($lock_name, 0), SLEEP(3)" > /dev/null &
+lock_holder=$!
+for _ in $(seq 1 50); do
+    [ "$(sql "SELECT IS_USED_LOCK($lock_name) IS NOT NULL")" = 1 ] && break
+    sleep 0.1
+done
+sign_nudge "$NUDGE_BODY"
+send_nudge
+expect_status 429
+wait "$lock_holder"
+expect_no_nudge_recorded
+
+check "installedModuleVersion answers the version GET / serves"
+request GET /
+served=$(printf '%s' "$BODY" | jq -r .apiVersion)
+installed=$(curl -s "$SAMPLES_CHECK_URL" | jq -r .installedVersion)
+[ -n "$served" ] && [ "$installed" = "$served" ] || fail "installedModuleVersion answered $installed, GET / serves $served"
+
 check "Convex's samples answer as they say through the module's analysis and nudge verifiers"
 reset_auto_update
 STATUS=$(curl -s -o /tmp/check-body -w '%{http_code}' "$SAMPLES_CHECK_URL")

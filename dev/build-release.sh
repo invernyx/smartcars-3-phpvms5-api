@@ -28,6 +28,12 @@ if [ -n "$(git status --porcelain --untracked-files=all -- "${paths[@]}")" ]; th
     exit 1
 fi
 
+# The module reads its installed version from this line (installedModuleVersion), so an api.php without it could not update itself.
+if ! git show HEAD:api.php | grep -qF "\$defaultVersion = '$VERSION';"; then
+    echo "Refusing to build: api.php does not hold \$defaultVersion = '$VERSION';" >&2
+    exit 1
+fi
+
 archive="dist/smartcars-phpvms5-api-$VERSION.zip"
 mkdir -p dist
 git archive --format=zip -o "$archive" HEAD -- "${paths[@]}"

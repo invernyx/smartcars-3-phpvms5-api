@@ -16,9 +16,16 @@ for file in "${FILES[@]}"; do
 done
 find "$TARGET" -mindepth 1 -maxdepth 1 -type d -name '[0-9]*.[0-9]*.[0-9]*' -exec rm -rf {} +
 
+copied=()
 for file in "${FILES[@]}"; do
     cp "$MODULE_DIR/$file" "$TARGET/$file"
+    copied+=("$TARGET/$file")
 done
-find "$MODULE_DIR" -mindepth 1 -maxdepth 1 -type d -name '[0-9]*.[0-9]*.[0-9]*' -exec cp -R {} "$TARGET/" \;
+for folder in "$MODULE_DIR"/[0-9]*.[0-9]*.[0-9]*/; do
+    [ -d "$folder" ] || continue
+    cp -R "${folder%/}" "$TARGET/"
+    copied+=("$TARGET/$(basename "$folder")")
+done
 # The web server writes them as another user on a Linux host.
-chmod -R a+rwX "$TARGET"
+chmod a+rwx "$TARGET" 2>/dev/null || echo "sync-module.sh: $TARGET stays as it is (not ours to chmod)" >&2
+chmod -R a+rwX "${copied[@]}"
