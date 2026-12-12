@@ -190,11 +190,11 @@ if (count($requestURL) > 0) {
         'flights/search/arrivals', 'flights/start', 'flights/unbook', 'flights/update',
         'pireps/analyses', 'pireps/analyses/search', 'pireps/details', 'pireps/latest', 'pireps/search',
         'data/aircraft', 'data/airports', 'data/news',
-        'smartcars/token', 'smartcars/token/exchange', 'smartcars/token/revoke',
+        'smartcars/register', 'smartcars/token', 'smartcars/token/exchange', 'smartcars/token/revoke',
     );
     $openRoutes = array('pilot/login', 'pilot/resume', 'pilot/verify');
     // Requests smartCARS signs, by the purpose their signature names; they carry no session.
-    $signedRoutes = array('smartcars/token' => 'token', 'smartcars/token/exchange' => 'exchange', 'smartcars/token/revoke' => 'revoke');
+    $signedRoutes = array('smartcars/register' => 'register', 'smartcars/token' => 'token', 'smartcars/token/exchange' => 'exchange', 'smartcars/token/revoke' => 'revoke');
     if (!in_array($route, $routes, true)) {
         error(404, 'The handler provided could not be found');
     }

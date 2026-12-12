@@ -1,0 +1,557 @@
+SEED_PILOTS=7
+NEW_PILOT=8
+HOUR=3600
+DAY=86400
+REGISTRATION_SESSION_SECONDS=$((30 * DAY))
+UNAVAILABLE_LOG='smartCARS registration unavailable: '
+FAILED_LOG='smartCARS registration failed: '
+SITE_URL="${MODULE_URL%/smartcars/*}"
+CORE_REGISTER_URL="$SITE_URL/smartcars-dev/core-register.php"
+LISTENER_DIR=/site-modules/SmartcarsCheckListener
+EVENTS_FILE=/logs/registration-events.log
+REFUSE_FLAG=/overrides/refuse-registration
+THROW_FLAG=/overrides/fail-registration-complete
+REGISTRATION_LOCK="smartcars_$(printf '%s' phpvms | md5sum | cut -c 1-8)_registration"
+EVENTS_OFFSET=0
+
+remove_listener() {
+    rm -rf "$LISTENER_DIR"
+    rm -f "$REFUSE_FLAG" "$THROW_FLAG"
+}
+
+# A phpVMS add-on module for this area only: it records the registration events it receives, refuses
+# registration_precomplete while REFUSE_FLAG exists and throws from registration_complete while THROW_FLAG does.
+install_listener() {
+    remove_listener
+    mkdir -p "$LISTENER_DIR"
+    cat > "$LISTENER_DIR/SmartcarsCheckListener.php" <<'PHP'
+<?php
+class SmartcarsCheckListener extends CodonModule
+{
+    public function __construct()
+    {
+        parent::__construct();
+        CodonEvent::addListener('SmartcarsCheckListener', array('registration_precomplete', 'registration_complete'));
+    }
+
+    public function EventListener($eventinfo)
+    {
+        $record = array('event' => $eventinfo[0], 'origin' => $eventinfo[1], 'post' => $eventinfo[2], 'pilotid' => RegistrationData::$pilotid);
+        file_put_contents('/var/www/logs/registration-events.log', json_encode($record) . "\n", FILE_APPEND);
+        if ($eventinfo[0] === 'registration_precomplete' && file_exists('/var/www/overrides/refuse-registration')) {
+            $event = new CodonEvent();
+            $event->Stop('registration_precomplete');
+        }
+        if ($eventinfo[0] === 'registration_complete' && file_exists('/var/www/overrides/fail-registration-complete')) {
+            throw new RuntimeException('the check listener failed');
+        }
+    }
+}
+PHP
+}
+
+events_since_mark() {
+    if [ -f "$EVENTS_FILE" ]; then
+        tail -c "+$((EVENTS_OFFSET + 1))" "$EVENTS_FILE"
+    fi
+}
+
+register() {
+    EVENTS_OFFSET=0
+    if [ -f "$EVENTS_FILE" ]; then
+        EVENTS_OFFSET=$(wc -c < "$EVENTS_FILE")
+    fi
+    sign_request register "$1"
+    request POST smartcars/register "$1" "" "${SIGNED_HEADERS[@]}"
+}
+
+register_as() {
+    register "$(jq -nc --arg email "$1" --arg name "$2" '{email: $email, name: $name}')"
+}
+
+open_registration() {
+    set_module_config "'registration' => true${1:+, $1}"
+}
+
+expect_refusal() {
+    expect_status "$1"
+    expect_json .code "$2"
+}
+
+expect_unavailable() {
+    expect_refusal 403 registration_unavailable
+    expect_log "$UNAVAILABLE_LOG$1"
+}
+
+pilot_count() {
+    sql "SELECT COUNT(*) FROM phpvms_pilots"
+}
+
+expect_pilot_count() {
+    local count
+    count=$(pilot_count)
+    if [ "$count" != "$1" ]; then
+        fail "expected $1 pilots, found $count"
+    fi
+}
+
+expect_sql() {
+    local actual
+    actual=$(sql "$1")
+    if [ "$actual" != "$2" ]; then
+        fail "expected $2 from $1, got $actual"
+    fi
+}
+
+event_count() {
+    sql "SELECT COUNT(*) FROM smartCARS3_RegistrationEvents WHERE kind = '$1'"
+}
+
+# The module creates its tables at its first request after reset_fixtures dropped them.
+create_module_tables() {
+    request GET pilot/statistics
+}
+
+add_events() {
+    local kind="$1" count="$2" age="$3" values="" i
+    for i in $(seq 1 "$count"); do
+        values="$values${values:+, }('$kind', UNIX_TIMESTAMP() - $age)"
+    done
+    sql "INSERT INTO smartCARS3_RegistrationEvents (kind, createdAt) VALUES $values"
+}
+
+expect_nothing_personal_logged() {
+    local value
+    for value in "$@"; do
+        expect_no_log "$value"
+    done
+}
+
+core_register() {
+    curl -s -X POST -H 'Content-Type: application/json' --data "$1" "$CORE_REGISTER_URL" | jq -r '.pilotId'
+}
+
+core_read() {
+    curl -s "$CORE_REGISTER_URL?read=$1"
+}
+
+hex_of() {
+    printf '%s' "$1" | od -An -tx1 | tr -d ' \n'
+}
+
+install_listener
+
+check "registration is closed by default: registration_closed, no pilot"
+register_as new@example.com 'New Pilot'
+expect_refusal 403 registration_closed
+expect_json .message 'This VA does not take registrations from smartCARS'
+expect_pilot_count "$SEED_PILOTS"
+
+check "registration on with tokens off is closed"
+open_registration "'tokens' => false"
+register_as new@example.com 'New Pilot'
+expect_refusal 403 registration_closed
+expect_pilot_count "$SEED_PILOTS"
+
+check "a registration setting that is not a boolean reads as off"
+set_module_config "'registration' => 'yes'"
+register_as new@example.com 'New Pilot'
+expect_refusal 403 registration_closed
+set_module_config "'registration' => 1"
+register_as new@example.com 'New Pilot'
+expect_refusal 403 registration_closed
+expect_pilot_count "$SEED_PILOTS"
+
+check "a closed registration answers before the body is read"
+clear_module_config
+register '{"unexpected":1}'
+expect_refusal 403 registration_closed
+
+check "the route is signed: an unsigned request or a signature for another purpose is refused"
+open_registration
+body=$(jq -nc '{email: "new@example.com", name: "New Pilot"}')
+request POST smartcars/register "$body"
+expect_refusal 401 signature_refused
+sign_request token "$body"
+request POST smartcars/register "$body" "" "${SIGNED_HEADERS[@]}"
+expect_refusal 401 signature_refused
+expect_pilot_count "$SEED_PILOTS"
+
+check "a body outside the rules is refused: invalid_request"
+long_email="$(head -c 244 /dev/zero | tr '\0' 'a')@example.com"
+long_name=$(head -c 65 /dev/zero | tr '\0' 'n')
+for body in \
+    '{"email":"new@example.com"}' \
+    '{"name":"New Pilot"}' \
+    '{"email":"new@example.com","name":"New Pilot","code":"VMS"}' \
+    '{"email":"new@example.com","name":12}' \
+    '{"email":12,"name":"New Pilot"}' \
+    '{"email":"new@example.com","name":null}' \
+    '{"email":"new@example.com","name":["New Pilot"]}' \
+    '{"email":"not-an-address","name":"New Pilot"}' \
+    "$(jq -nc --arg email "$long_email" '{email: $email, name: "New Pilot"}')" \
+    '{"email":"\"new pilot\"@example.com","name":"New Pilot"}' \
+    '{"email":"new@[127.0.0.1]","name":"New Pilot"}' \
+    '{"email":"new@example.com","name":""}' \
+    '{"email":"new@example.com","name":"   "}' \
+    '{"email":"new@example.com","name":"\u00a0\u3000"}' \
+    "$(jq -nc --arg name "$long_name" '{email: "new@example.com", name: $name}')" \
+    '{"email":"new@example.com","name":"New\u0007Pilot"}' \
+    '{"email":"new@example.com","name":"New\nPilot"}' \
+    '{"email":"new@example.com","name":"New\u2028Pilot"}' \
+    '{"email":"new@example.com","name":"New\u202ePilot"}' \
+    '{"email":"new@example.com","name":"New\u200bPilot"}' \
+    '{"email":"new@example.com","name":"\ufeffNew Pilot"}' \
+    '{"email":"new@example.com","name":"\u0301\u0301"}' \
+    '{"email":"new@example.com","name":"\ue000"}' \
+    '{"email":"new@example.com","name":"\u3164"}' \
+    '{"email":"new@example.com","name":"\u2800"}'; do
+    register "$body"
+    expect_refusal 400 invalid_request
+    expect_json .message 'Invalid request'
+done
+expect_pilot_count "$SEED_PILOTS"
+
+check "edge spaces are trimmed, joiners and 64 characters are accepted, the address is lowercased"
+register '{"email":"  Anna.Lee@Example.COM ","name":"\u00a0 anna lee\u3000"}'
+expect_status 202
+expect_sql "SELECT CONCAT(firstname, '|', lastname, '|', email) FROM phpvms_pilots WHERE pilotid = $NEW_PILOT" 'Anna|Lee|anna.lee@example.com'
+register '{"email":"joiner@example.com","name":"A\u200dB C\u200cD"}'
+expect_status 202
+register "$(jq -nc --arg name "$(head -c 64 /dev/zero | tr '\0' 'n')" '{email: "long@example.com", name: $name}')"
+expect_status 202
+
+check "past 30 pilots from smartCARS in the last hour: too_many_registrations, before any address is looked up"
+reset_fixtures
+open_registration
+create_module_tables
+add_events created 30 10
+register_as new@example.com 'New Pilot'
+expect_refusal 429 too_many_registrations
+expect_json .message 'Too many registrations from smartCARS, try again later'
+register_as active@example.com 'Active Pilot'
+expect_refusal 429 too_many_registrations
+sql "INSERT INTO phpvms_airlines (code, name, enabled) VALUES ('SCA', 'Second Airline', 1)"
+register_as new@example.com 'New Pilot'
+expect_refusal 429 too_many_registrations
+expect_pilot_count "$SEED_PILOTS"
+expect_sql "SELECT COUNT(*) FROM smartCARS3_RegistrationEvents WHERE kind = 'email_registered'" 0
+
+check "the 30th pilot of the hour is created, the next is refused, and older ones do not count"
+reset_fixtures
+open_registration
+create_module_tables
+add_events created 29 10
+add_events created 5 $((HOUR + 60))
+register_as thirtieth@example.com 'Thirtieth Pilot'
+expect_status 202
+register_as next@example.com 'Next Pilot'
+expect_refusal 429 too_many_registrations
+expect_pilot_count $((SEED_PILOTS + 1))
+
+check "past 60 email_registered answers in the last hour: too_many_registrations"
+reset_fixtures
+open_registration
+create_module_tables
+add_events email_registered 59 10
+register_as active@example.com 'Active Pilot'
+expect_refusal 409 email_registered
+register_as active@example.com 'Active Pilot'
+expect_refusal 429 too_many_registrations
+register_as new@example.com 'New Pilot'
+expect_refusal 429 too_many_registrations
+expect_pilot_count "$SEED_PILOTS"
+
+check "two enabled airlines and no setting: registration_unavailable, reason airline"
+reset_fixtures
+open_registration
+sql "INSERT INTO phpvms_airlines (code, name, enabled) VALUES ('SCA', 'Second Airline', 1), ('OFF', 'Disabled Airline', 0)"
+register_as new@example.com 'New Pilot'
+expect_unavailable airline
+expect_json .message 'This VA cannot take registrations from smartCARS as it is set up'
+expect_nothing_personal_logged new@example.com 'New Pilot'
+open_registration "'registrationAirline' => 'OFF'"
+register_as new@example.com 'New Pilot'
+expect_unavailable airline
+open_registration "'registrationAirline' => 'XYZ'"
+register_as new@example.com 'New Pilot'
+expect_unavailable airline
+expect_pilot_count "$SEED_PILOTS"
+
+check "the registrationAirline setting places the pilot in that airline"
+open_registration "'registrationAirline' => 'SCA'"
+register_as new@example.com 'New Pilot'
+expect_status 202
+expect_sql "SELECT code FROM phpvms_pilots WHERE email = 'new@example.com'" SCA
+
+check "two hubs and no setting: registration_unavailable, reason home_airport"
+reset_fixtures
+open_registration
+sql "UPDATE phpvms_airports SET hub = 1 WHERE icao = 'KBOS'"
+register_as new@example.com 'New Pilot'
+expect_unavailable home_airport
+open_registration "'registrationHub' => 'KPHL'"
+register_as new@example.com 'New Pilot'
+expect_unavailable home_airport
+open_registration "'registrationHub' => 'ZZZZ'"
+register_as new@example.com 'New Pilot'
+expect_unavailable home_airport
+expect_pilot_count "$SEED_PILOTS"
+
+check "the registrationHub setting places the pilot at that hub"
+open_registration "'registrationHub' => 'KBOS'"
+register_as new@example.com 'New Pilot'
+expect_status 202
+expect_sql "SELECT hub FROM phpvms_pilots WHERE email = 'new@example.com'" KBOS
+
+check "a required custom field on the registration form: registration_unavailable, reason required_fields"
+reset_fixtures
+open_registration
+sql "INSERT INTO phpvms_customfields (title, fieldname, value, type, public, showonregister, required) VALUES ('Callsign', 'CALLSIGN', '', 'text', 0, 1, 1)"
+register_as new@example.com 'New Pilot'
+expect_unavailable required_fields
+expect_pilot_count "$SEED_PILOTS"
+sql "UPDATE phpvms_customfields SET showonregister = 0 WHERE fieldname = 'CALLSIGN'"
+register_as new@example.com 'New Pilot'
+expect_status 202
+
+check "another registration holding the lock past 10 s: registration_unavailable, reason busy"
+reset_fixtures
+open_registration
+"${MYSQL[@]}" -N -B -e "SELECT GET_LOCK('$REGISTRATION_LOCK', 0); SELECT SLEEP(13);" > /dev/null &
+holder=$!
+sleep 1
+register_as new@example.com 'New Pilot'
+expect_unavailable busy
+expect_json .message 'Another registration from smartCARS is in progress, try again in a moment'
+wait "$holder"
+expect_pilot_count "$SEED_PILOTS"
+
+check "an address already used, in another case: email_registered, nothing written"
+reset_fixtures
+open_registration
+register_as ACTIVE@Example.COM 'Active Pilot'
+expect_refusal 409 email_registered
+expect_json .message 'This email already has a pilot account at this VA'
+expect_pilot_count "$SEED_PILOTS"
+expect_sql "SELECT COUNT(*) FROM smartCARS3_Sessions" 0
+expect_sql "SELECT CONCAT(COUNT(kind = 'created' OR NULL), ' ', COUNT(kind = 'email_registered' OR NULL)) FROM smartCARS3_RegistrationEvents" '0 1'
+if [ -n "$(mail_since_mark)" ]; then
+    fail "an email was sent for an address already used"
+fi
+if [ -n "$(events_since_mark)" ]; then
+    fail "a registration event fired for an address already used"
+fi
+
+check "an add-on refusing registration_precomplete: registration_unavailable, reason addon, no pilot"
+touch "$REFUSE_FLAG"
+register_as new@example.com 'New Pilot'
+expect_unavailable addon
+expect_pilot_count "$SEED_PILOTS"
+expect_sql "SELECT COUNT(*) FROM smartCARS3_RegistrationEvents WHERE kind = 'created'" 0
+if ! events_since_mark | jq -e 'select(.event == "registration_precomplete" and .origin == "Registration" and .post.email == "new@example.com")' > /dev/null; then
+    fail "registration_precomplete was not dispatched with the built values"
+fi
+if events_since_mark | grep -q registration_complete; then
+    fail "registration_complete fired after the add-on refused"
+fi
+rm -f "$REFUSE_FLAG"
+
+check "PILOT_AUTO_CONFIRM off: 202 pending, the pilot created as phpVMS's registration creates one"
+reset_fixtures
+open_registration
+set_config EMAIL_NEW_REGISTRATION "'staff@example.com'"
+register_as jane.doe@example.com 'jane van der Berg'
+expect_status 202
+expect_json .status pending
+expect_json .pilotId "$NEW_PILOT"
+expect_json '.token | length > 0' true
+expect_sql "SELECT CONCAT_WS('|', firstname, lastname, email, code, location, hub, confirmed, retired, rankid, \`rank\`) FROM phpvms_pilots WHERE pilotid = $NEW_PILOT" 'Jane Van Der|Berg|jane.doe@example.com|VMS||KJFK|0|0|1|New Hire'
+expect_sql "SELECT LENGTH(salt) = 32 AND password REGEXP '^[0-9a-f]{32}\$' AND ABS(TIMESTAMPDIFF(SECOND, joindate, NOW())) < 60 AND lastip <> '' FROM phpvms_pilots WHERE pilotid = $NEW_PILOT" 1
+expect_sql "SELECT g.name FROM phpvms_groupmembers m JOIN phpvms_groups g ON g.groupid = m.groupid WHERE m.pilotid = $NEW_PILOT" 'Active Pilots'
+expect_sql "SELECT COUNT(*) FROM phpvms_activityfeed WHERE pilotid = $NEW_PILOT AND type = 2 AND refid = $NEW_PILOT" 1
+expect_sql "SELECT COUNT(*) FROM smartCARS3_RegistrationEvents WHERE kind = 'created'" 1
+mail=$(mail_since_mark)
+for expected in 'To: staff@example.com' 'Subject: A user has registered' 'Subject: PHPVMS Registration' 'Subject: Registration at PHPVMS'; do
+    if ! printf '%s' "$mail" | grep -qF "$expected"; then
+        fail "expected an email with: $expected"
+    fi
+done
+if [ "$(printf '%s' "$mail" | grep -c '^To: jane.doe@example.com')" != 2 ]; then
+    fail "expected the confirmation and the welcome email to the pilot"
+fi
+events=$(events_since_mark)
+expected_post='{"code":"VMS","email":"jane.doe@example.com","firstname":"jane van der","hub":"KJFK","lastname":"Berg","location":""}'
+for event in registration_precomplete registration_complete; do
+    post=$(printf '%s' "$events" | jq -c --arg event "$event" 'select(.event == $event) | .post' | jq -cS .)
+    if [ "$post" != "$expected_post" ]; then
+        fail "$event received $post"
+    fi
+done
+event_pilot=$(printf '%s' "$events" | jq -r 'select(.event == "registration_complete") | .pilotid')
+if [ "$event_pilot" != "$NEW_PILOT" ]; then
+    fail "registration_complete fired with RegistrationData::\$pilotid $event_pilot"
+fi
+if ! curl -s "$SITE_URL/lib/rss/latestpilots.rss" | grep -qF 'Jane Van Der Berg'; then
+    fail "the latest pilots feed does not list the new pilot"
+fi
+expect_sql "SELECT expiry BETWEEN UNIX_TIMESTAMP() + $((REGISTRATION_SESSION_SECONDS - 60)) AND UNIX_TIMESTAMP() + $REGISTRATION_SESSION_SECONDS FROM smartCARS3_Sessions WHERE pilotID = $NEW_PILOT" 1
+expect_nothing_personal_logged jane.doe@example.com 'Jane' 'Berg'
+
+check "PILOT_AUTO_CONFIRM on: 201, the pilot accepted, no confirmation email"
+reset_fixtures
+open_registration
+set_config PILOT_AUTO_CONFIRM true
+set_config EMAIL_NEW_REGISTRATION "'staff@example.com'"
+register_as auto@example.com 'Auto Pilot'
+expect_status 201
+expect_json .pilotId "$NEW_PILOT"
+expect_json .status null
+expect_json '.token | length > 0' true
+expect_sql "SELECT CONCAT(confirmed, retired) FROM phpvms_pilots WHERE pilotid = $NEW_PILOT" 10
+mail=$(mail_since_mark)
+if printf '%s' "$mail" | grep -qF 'Subject: PHPVMS Registration'; then
+    fail "a confirmation email was sent to an accepted pilot"
+fi
+for expected in 'Subject: A user has registered' 'Subject: Registration at PHPVMS'; do
+    if ! printf '%s' "$mail" | grep -qF "$expected"; then
+        fail "expected an email with: $expected"
+    fi
+done
+clear_config
+
+check "the token answered exchanges once the pilot is accepted, pilot_pending before"
+reset_fixtures
+open_registration
+register_as pending@example.org 'Waiting Pilot'
+expect_status 202
+token=$(printf '%s' "$BODY" | jq -r .token)
+pilot_id=$(printf '%s' "$BODY" | jq -r .pilotId)
+exchange_body=$(jq -nc --arg apiKey "$token" '{apiKey: $apiKey}')
+sign_request exchange "$exchange_body"
+request POST smartcars/token/exchange "$exchange_body" "" "${SIGNED_HEADERS[@]}"
+expect_refusal 409 pilot_pending
+sql "UPDATE phpvms_pilots SET confirmed = 1 WHERE pilotid = $pilot_id"
+sign_request exchange "$exchange_body"
+request POST smartcars/token/exchange "$exchange_body" "" "${SIGNED_HEADERS[@]}"
+expect_status 200
+expect_json .pilotId "$pilot_id"
+
+check "pilotId is pilot/login's dbID for that pilot"
+sql "UPDATE phpvms_pilots SET password = MD5(CONCAT('password', salt)) WHERE pilotid = $pilot_id"
+request POST 'pilot/login?username=pending@example.org' '{"password":"password"}'
+expect_status 200
+expect_json .dbID "$pilot_id"
+
+check "an address with an apostrophe and accented names: phpVMS reads them as it reads a pilot it registered itself"
+reset_fixtures
+open_registration
+register '{"email":"o'"'"'brien@example.com","name":"zo\u00eb \u00c9bert-M\u00fcller"}'
+expect_status 202
+module_pilot=$(printf '%s' "$BODY" | jq -r .pilotId)
+core_pilot=$(core_register '{"firstname":"zo\u00eb","lastname":"\u00c9bert-M\u00fcller","email":"core-zoe@example.com","code":"VMS","hub":"KJFK"}')
+module_read=$(core_read "$module_pilot")
+core_read_back=$(core_read "$core_pilot")
+for field in firstname lastname; do
+    if [ "$(printf '%s' "$module_read" | jq -r ".$field")" != "$(printf '%s' "$core_read_back" | jq -r ".$field")" ]; then
+        fail "$field reads $module_read for the module's pilot, $core_read_back for phpVMS's"
+    fi
+done
+if [ "$(printf '%s' "$module_read" | jq -r .firstname)" != "$(hex_of "$(printf 'Zo\303\253')")" ]; then
+    fail "the first name does not read back as Zoe with a diaeresis: $module_read"
+fi
+if [ "$(printf '%s' "$module_read" | jq -r .email)" != "$(hex_of "o'brien@example.com")" ]; then
+    fail "the address does not read back: $module_read"
+fi
+expect_sql "SELECT COUNT(*) FROM phpvms_pilots WHERE email = 'o''brien@example.com'" 1
+
+check "a CJK name registers and reads back as phpVMS's own registration stores it"
+register '{"email":"yamada@example.com","name":"\u5c71\u7530 \u592a\u90ce"}'
+expect_status 202
+module_pilot=$(printf '%s' "$BODY" | jq -r .pilotId)
+core_pilot=$(core_register '{"firstname":"\u5c71\u7530","lastname":"\u592a\u90ce","email":"core-yamada@example.com","code":"VMS","hub":"KJFK"}')
+if [ "$(core_read "$module_pilot" | jq -c '{firstname, lastname}')" != "$(core_read "$core_pilot" | jq -c '{firstname, lastname}')" ]; then
+    fail "the module's pilot reads $(core_read "$module_pilot"), phpVMS's $(core_read "$core_pilot")"
+fi
+
+check "with phpVMS's connection on another character set, the names are stored as phpVMS stores them"
+set_config DB_CHARSET_NAME "'latin1'"
+register '{"email":"latin@example.com","name":"zo\u00eb M\u00fcller"}'
+expect_status 202
+module_pilot=$(printf '%s' "$BODY" | jq -r .pilotId)
+core_pilot=$(core_register '{"firstname":"zo\u00eb","lastname":"M\u00fcller","email":"core-latin@example.com","code":"VMS","hub":"KJFK"}')
+expect_sql "SELECT COUNT(DISTINCT HEX(CONCAT(firstname, '|', lastname))) FROM phpvms_pilots WHERE pilotid IN ($module_pilot, $core_pilot)" 1
+if [ "$(core_read "$module_pilot" | jq -r .firstname)" != "$(hex_of "$(printf 'Zo\303\253')")" ]; then
+    fail "the first name does not read back through phpVMS: $(core_read "$module_pilot")"
+fi
+clear_config
+
+check "a one-word name is the first name, with an empty last name"
+register_as madonna@example.com 'madonna'
+expect_status 202
+expect_sql "SELECT CONCAT(firstname, '|', lastname) FROM phpvms_pilots WHERE email = 'madonna@example.com'" 'Madonna|'
+
+check "two registrations of one address at once: one created, one email_registered, one pilot"
+reset_fixtures
+open_registration
+body=$(jq -nc '{email: "twice@example.com", name: "Twice Pilot"}')
+for run in 1 2; do
+    sign_request register "$body"
+    curl -s -o "/tmp/twice-$run-body" -w '%{http_code}' -H 'Content-Type: application/json' --data "$body" \
+        "${SIGNED_HEADERS[@]/#/-H}" "$MODULE_URL/smartcars/register" > "/tmp/twice-$run-status" &
+done
+wait
+statuses=$(printf '%s\n%s\n' "$(cat /tmp/twice-1-status)" "$(cat /tmp/twice-2-status)" | sort | tr '\n' ' ')
+if [ "$statuses" != '202 409 ' ]; then
+    fail "expected 202 and 409, got $statuses: $(cat /tmp/twice-1-body) $(cat /tmp/twice-2-body)"
+fi
+expect_sql "SELECT COUNT(*) FROM phpvms_pilots WHERE email = 'twice@example.com'" 1
+
+check "a failure before phpVMS's registration steps keeps no pilot: registration_failed"
+reset_fixtures
+open_registration
+create_module_tables
+sql "RENAME TABLE smartCARS3_Sessions TO smartCARS3_SessionsAway"
+register_as broken@example.com 'Broken Pilot'
+expect_refusal 500 registration_failed
+expect_json .message 'The registration failed'
+expect_log "$FAILED_LOG"
+expect_nothing_personal_logged broken@example.com 'Broken' 'Pilot'
+sql "RENAME TABLE smartCARS3_SessionsAway TO smartCARS3_Sessions"
+expect_pilot_count "$SEED_PILOTS"
+if [ -n "$(mail_since_mark)" ]; then
+    fail "an email was sent for a registration that failed"
+fi
+
+check "a failure once phpVMS's registration steps ran keeps the pilot and answers registration_failed"
+touch "$THROW_FLAG"
+register_as thrown@example.com 'Thrown Pilot'
+expect_refusal 500 registration_failed
+expect_log "${FAILED_LOG}RuntimeException"
+expect_nothing_personal_logged thrown@example.com 'Thrown' 'the check listener failed'
+expect_sql "SELECT COUNT(*) FROM phpvms_pilots WHERE email = 'thrown@example.com'" 1
+rm -f "$THROW_FLAG"
+
+check "OPTIONS smartcars/register and GET / list smartcars-register only while registration and tokens are on"
+clear_module_config
+request OPTIONS smartcars/register
+expect_header X-SmartCARS-Capability ''
+request GET /
+expect_json '.capabilities | index("smartcars-register")' null
+open_registration
+request OPTIONS smartcars/register
+expect_status 200
+expect_header X-SmartCARS-Capability smartcars-register
+request OPTIONS ''
+if ! response_header X-SmartCARS-Capability | grep -qw smartcars-register; then
+    fail "OPTIONS / does not list smartcars-register"
+fi
+request GET /
+expect_json '.capabilities | index("smartcars-register") != null' true
+open_registration "'tokens' => false"
+request OPTIONS smartcars/register
+expect_header X-SmartCARS-Capability ''
+request GET /
+expect_json '.capabilities | index("smartcars-register")' null
+
+remove_listener

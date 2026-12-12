@@ -5,6 +5,7 @@ MODULE_CONFIG_FILE=/module-root/smartcars-config.php
 SIGNER_URL="${MODULE_URL%/smartcars/*}/smartcars-dev/sign-request.php"
 SITE_SCRIPT_URL="${MODULE_URL#*://}/"
 LOG_FILE=/logs/php-error.log
+MAIL_FILE=/logs/mail.log
 MYSQL=(mysql --skip-ssl -h db -u phpvms -pphpvms phpvms)
 
 PASS_COUNT=0
@@ -14,6 +15,7 @@ CURRENT_FAILED=0
 STATUS=
 BODY=
 LOG_OFFSET=0
+MAIL_OFFSET=0
 SIGNED_KEY_ID=
 SIGNED_SIGNATURE=
 SIGNED_NONCE=
@@ -106,6 +108,16 @@ mark_log() {
     LOG_OFFSET=0
     if [ -f "$LOG_FILE" ]; then
         LOG_OFFSET=$(wc -c < "$LOG_FILE")
+    fi
+    MAIL_OFFSET=0
+    if [ -f "$MAIL_FILE" ]; then
+        MAIL_OFFSET=$(wc -c < "$MAIL_FILE")
+    fi
+}
+
+mail_since_mark() {
+    if [ -f "$MAIL_FILE" ]; then
+        tail -c "+$((MAIL_OFFSET + 1))" "$MAIL_FILE"
     fi
 }
 

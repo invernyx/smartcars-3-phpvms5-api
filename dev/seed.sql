@@ -14,6 +14,8 @@ DELETE FROM phpvms_fieldvalues;
 DELETE FROM phpvms_customfields;
 DELETE FROM phpvms_news;
 DELETE FROM phpvms_pilots;
+DELETE FROM phpvms_groupmembers WHERE pilotid > 7;
+DELETE FROM phpvms_activityfeed WHERE pilotid > 7;
 DELETE FROM phpvms_ranks;
 DELETE FROM phpvms_airports;
 DELETE FROM phpvms_airlines;

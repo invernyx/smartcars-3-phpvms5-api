@@ -61,6 +61,7 @@ expect_json 'length' 1
 - `sql "QUERY"` prints the rows tab-separated; `reset_fixtures` reloads `seed.sql`.
 - `sign_request PURPOSE BODY [NAME=VALUE...]` signs a request as smartCARS does, with the dev test key, and sets `SIGNED_HEADERS` (and `SIGNED_KEY_ID`, `SIGNED_SIGNATURE`, `SIGNED_NONCE`, `SIGNED_EXPIRES`) for the next `request POST PATH "$body" "" "${SIGNED_HEADERS[@]}"`; the overrides are `scriptUrl` (the script URL form to sign for, the dev site's by default), `nonce`, `expires`, `keyId` and `key=stranger` (a key the module has never seen). `signed_headers` builds `SIGNED_HEADERS` again after a check changed one of the four values.
 - `expect_log TEXT` and `expect_no_log TEXT` look for `TEXT` in the PHP error log lines written since the last `request` (`mark_log` moves that mark by hand).
+- `mail_since_mark` prints the email the site sent since the last `request` (see "Registration" below).
 - `as_live_site` makes the next requests run without `SMARTCARS_DEV_SITE`, so the module trusts no test key file; `as_dev_site` (and `clear_config`) turns it back on.
 - `set_config NAME PHP_VALUE` sets a phpVMS config value (`set_config DISABLE_BIDS_ON_BID true`), applied after phpVMS's own defaults; `clear_config` removes every override.
 - `set_module_config 'PHP_ARRAY_BODY'` writes the module's `smartcars-config.php` (`set_module_config "'freeFlights' => true, 'diversions' => false"`), merged over the sample like a site's own file; `clear_module_config` deletes it, so the sample's values apply again; as on a site, the module copies the sample into that writable folder as `smartcars-config.php` on its next request that reads the settings.
@@ -86,3 +87,9 @@ Writes `dist/smartcars-phpvms5-api-2.1.0.zip` with `api.php`, `.htaccess`, `smar
 `dev/checks/script-url-check.php` runs the module's derivation of its folder's path under the phpVMS root over nested and linked folders made for the check.
 
 The PHP error log of the site goes to `dev/.phpvms/logs/php-error.log` (set in the `local.config.php` that `dev/setup.sh` writes), which the checks read.
+
+## Registration
+
+The site sends no email: the `web` image points PHP's `sendmail_path` at a script that appends each message to `dev/.phpvms/logs/mail.log`, which `mail_since_mark` reads. The image has no GD either, so `dev/setup.sh` deletes phpVMS's default signature background, without which phpVMS skips a new pilot's signature image instead of failing the registration.
+
+`dev/checks/registration.sh` drops a phpVMS module of its own into the site's `core/modules/` (mounted in the `checks` container as `/site-modules`) for its run and deletes it at the end: it records the registration events it receives in `dev/.phpvms/logs/registration-events.log`, and refuses `registration_precomplete` or throws from `registration_complete` while a flag file in the overrides folder says so. `dev/checks/core-register.php` (served at `/smartcars-dev/`, dev site only) registers a pilot through phpVMS's own `RegistrationData::addUser` and reads one back through `PilotData::getPilotData`, so the check compares the bytes of the module's pilots with phpVMS's.

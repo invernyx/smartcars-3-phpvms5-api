@@ -45,6 +45,7 @@ services:
       - ./checks/sign-request.php:/var/www/html/smartcars-dev/sign-request.php:ro
       - ./checks/airline-samples-check.php:/var/www/html/smartcars-dev/airline-samples-check.php:ro
       - ./checks/script-url-check.php:/var/www/html/smartcars-dev/script-url-check.php:ro
+      - ./checks/core-register.php:/var/www/html/smartcars-dev/core-register.php:ro
       - ./checks/airline-samples:/var/www/airline-samples:ro
       - ./.phpvms/overrides:/var/www/overrides:ro
       - ./.phpvms/logs:/var/www/logs
@@ -68,3 +69,5 @@ services:
       - ./.phpvms/overrides:/overrides
       - ./.phpvms/site/smartcars:/module-root
       - ./.phpvms/logs:/logs:ro
+      # registration.sh drops a phpVMS module listening to the registration events here for its own run.
+      - ./.phpvms/site/core/modules:/site-modules

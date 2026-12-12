@@ -152,19 +152,24 @@ function saltFingerprint(array $pilot)
 
 function issueSession(Database $database, array $pilot, $lifetimeSeconds = SESSION_LIFETIME_SECONDS)
 {
+    try {
+        return storeSession($database, $pilot, $lifetimeSeconds);
+    } catch (Throwable $e) {
+        error(500, 'The session could not be stored');
+    }
+}
+
+function storeSession(Database $database, array $pilot, $lifetimeSeconds)
+{
     $expiry = time() + $lifetimeSeconds;
     $token = base64UrlEncode(json_encode(array('typ' => 'JWT', 'alg' => 'HS256')))
         . '.' . base64UrlEncode(json_encode(array('sub' => intval($pilot['pilotid']), 'exp' => $expiry)))
         . '.' . base64UrlEncode(random_bytes(32));
-    $isStored = $database->insert('smartCARS3_Sessions', array(
-        'pilotID' => intval($pilot['pilotid']),
-        'sessionID' => hash('sha256', $token),
-        'expiry' => $expiry,
-        'isHashed' => 1,
-        'saltFingerprint' => saltFingerprint($pilot),
-    ));
-    if ($isStored !== true)
-        error(500, 'The session could not be stored');
+    tokenStoreExecute(
+        $database,
+        'INSERT INTO smartCARS3_Sessions (pilotID, sessionID, expiry, isHashed, saltFingerprint) VALUES (?, ?, ?, 1, ?)',
+        array(intval($pilot['pilotid']), hash('sha256', $token), $expiry, saltFingerprint($pilot))
+    );
     return array('session' => $token, 'expiry' => $expiry);
 }
 
