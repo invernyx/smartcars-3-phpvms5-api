@@ -1,5 +1,6 @@
 <?php
 require_once(__DIR__ . '/bids.php');
+require_once(__DIR__ . '/core-input.php');
 
 define('CHARTER_FLIGHT_NOTES', 'smartCARS Charter Flight');
 

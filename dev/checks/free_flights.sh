@@ -481,3 +481,23 @@ uuid=$(free_flight_id '{"flightNumber":"VMS961","departure":"KJFK","arrival":"KB
 request POST flights/complete "$(free_complete_body "$uuid" "$(jq -nc '{flightNumber: "ZZ\u4e2d1"}')")" "$session"
 expect_status 200
 [ "$(sql "SELECT CONCAT(code, flightnum) FROM phpvms_pireps WHERE pirepid = '$(printf '%s' "$BODY" | jq -r '.pirepID')'")" = VMS961 ] || fail "the non-ASCII number was not refused at filing"
+
+check "a free flight filed while its row cannot be marked answers the PIREP, and a retry finds it without filing again"
+set_module_config "'freeFlights' => true"
+set_config PIREP_CHECK_DUPLICATE false
+session=$(login 1 password)
+uuid=$(free_flight_id '{"flightNumber":"VMS970","departure":"KJFK","arrival":"KBOS"}' "$session")
+sql "CREATE TRIGGER smartcars_check_flight_update BEFORE UPDATE ON smartCARS3_Flights FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'refused by the check'"
+request POST flights/complete "$(free_complete_body "$uuid")" "$session"
+expect_status 200
+pirep_id=$(printf '%s' "$BODY" | jq -r '.pirepID')
+request POST flights/complete "$(free_complete_body "$uuid")" "$session"
+sql "DROP TRIGGER IF EXISTS smartcars_check_flight_update"
+expect_status 200
+expect_json '.pirepID' "$pirep_id"
+[ "$(sql "SELECT COUNT(*) FROM phpvms_pireps WHERE pilotid = 1 AND flightnum = '970'")" = 1 ] || fail "the retry filed again"
+request POST flights/complete "$(free_complete_body "$uuid")" "$session"
+expect_status 200
+expect_json '.pirepID' "$pirep_id"
+[ "$(sql "SELECT CONCAT(state, ' ', pirepID) FROM smartCARS3_Flights WHERE uuid = '$uuid'")" = "filed $pirep_id" ] || fail "a later retry did not mark the row filed"
+clear_config

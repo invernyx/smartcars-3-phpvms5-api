@@ -32,11 +32,11 @@ function decodedFiling(array $input)
     return array($flightLog, $flightData);
 }
 
-function filedPirepData($pilotID, array $input, $flightLog, $flightType, $userAgent)
+function filedPirepData($pilotID, array $input, $flightLog, $flightType, $userAgent, $route)
 {
     return array(
         'pilotid' => $pilotID,
-        'route' => implode(' ', $input['route']),
+        'route' => $route,
         'flighttime' => sprintf('%01d:%02d', floor($input['flightTime']), round($input['flightTime'] * 60) % 60),
         'landingrate' => round($input['landingRate']),
         'submitdate' => date('Y-m-d H:i:s'),
@@ -122,7 +122,7 @@ function completeBookedFlight(Database $database, array $pilot, $pilotID, array 
 
         list($flightLog, $flightData) = decodedFiling($input);
 
-        $data = array_merge(filedPirepData($pilotID, $input, $flightLog, $route['flighttype'], $userAgent), array(
+        $data = array_merge(filedPirepData($pilotID, $input, $flightLog, $route['flighttype'], $userAgent, coreSafeRoute($input['route'], 'bid ' . intval($bidID))), array(
             'code' => $route['code'],
             'flightnum' => $route['flightnum'],
             'depicao' => $route['depicao'],
@@ -192,7 +192,7 @@ function freeFlightFiledNumber(array $row, array $input)
         return $row['flightnum'];
     $number = is_string($sent) ? trim($sent) : '';
     if (!isFreeFlightNumber($number)) {
-        error_log('smartCARS: flight ' . $row['uuid'] . ' keeps its flight number, the filed one is not 1 to ' . FREE_FLIGHT_NUMBER_MAX_LENGTH . ' printable ASCII characters');
+        error_log('smartCARS: flight ' . $row['uuid'] . ' keeps its flight number, the filed one is not 1 to ' . FREE_FLIGHT_NUMBER_MAX_LENGTH . ' letters, digits or hyphens');
         return $row['flightnum'];
     }
     return $number;
@@ -231,6 +231,21 @@ function filedScheduleType($code, $flightNumber)
     return $schedules[0]->flighttype;
 }
 
+// A free flight's row is its only filing record, so a retry after a failed mark finds the PIREP by its tracking id.
+function freeFlightPirepId(Database $database, $pilotID, $uuid)
+{
+    $rows = fetchAfterFiling($database, 'SELECT d.pirepID FROM smartCARS3_PirepData d INNER JOIN ' . dbPrefix . 'pireps p ON p.pirepid = d.pirepID WHERE d.pilotID = ? AND d.trackingID = ? AND p.pilotid = ? ORDER BY d.pirepID DESC LIMIT 1', array($pilotID, $uuid, $pilotID));
+    if ($rows === null)
+        error(500, 'The flight could not be checked');
+    return $rows === array() ? null : intval($rows[0]['pirepID']);
+}
+
+function markFreeFlightFiled(Database $database, $pilotID, $uuid, $pirepID)
+{
+    if (!markFlight($database, $pilotID, $uuid, 'filed', $pirepID))
+        error_log('smartCARS: flight ' . $uuid . ' was filed as PIREP ' . intval($pirepID) . ' but its row could not be marked filed');
+}
+
 function completeFreeFlight(Database $database, array $pilot, $pilotID, array $flight, array $input, $userAgent)
 {
     // Called outside the flight lock: it takes its own lock when a placeholder is missing, and GET_LOCK never nests.
@@ -246,6 +261,11 @@ function completeFreeFlight(Database $database, array $pilot, $pilotID, array $f
             return intval($row['pirepID']);
         if ($row['state'] !== 'open')
             refuse(409, 'This flight is not in progress', 'flight_not_in_progress');
+        $filedPirepId = freeFlightPirepId($database, $pilotID, $row['uuid']);
+        if ($filedPirepId !== null) {
+            markFreeFlightFiled($database, $pilotID, $row['uuid'], $filedPirepId);
+            return $filedPirepId;
+        }
 
         list($flightLog, $flightData) = decodedFiling($input);
 
@@ -268,6 +288,7 @@ function completeFreeFlight(Database $database, array $pilot, $pilotID, array $f
         $cruise = $row['cruise'] === null ? '' : (string) intval($row['cruise']);
 
         $filedValues = filedFlightValues($input);
+        $filedRoute = coreSafeRoute($input['route'], 'flight ' . $row['uuid']);
 
         // phpVMS takes a PIREP's flight type and finances from the schedule with its code and number, so a disabled one stands in while it files.
         $scheduleId = insertCharterSchedule($database, array(
@@ -275,7 +296,7 @@ function completeFreeFlight(Database $database, array $pilot, $pilotID, array $f
             'number' => $flightNumber,
             'dep' => $departure,
             'arr' => $arrival,
-            'route' => implode(' ', $input['route']),
+            'route' => $filedRoute,
             'aircraft' => $aircraftId,
             'level' => strlen($cruise) <= SCHEDULE_FLIGHT_LEVEL_MAX_LENGTH ? $cruise : '',
             'distance' => freeFlightDistance($database, $departure, $arrival),
@@ -291,7 +312,7 @@ function completeFreeFlight(Database $database, array $pilot, $pilotID, array $f
         // A refusal or error exits without coming back here.
         register_shutdown_function('removeCharterSchedule', $database, $scheduleId);
 
-        $data = array_merge(filedPirepData($pilotID, $input, $flightLog, filedScheduleType($code, $flightNumber), $userAgent), array(
+        $data = array_merge(filedPirepData($pilotID, $input, $flightLog, filedScheduleType($code, $flightNumber), $userAgent, $filedRoute), array(
             'code' => $code,
             'flightnum' => $flightNumber,
             'depicao' => $departure,
@@ -309,7 +330,7 @@ function completeFreeFlight(Database $database, array $pilot, $pilotID, array $f
         }
         list($pirepID, $isNewPirep) = $filed;
 
-        markFlight($database, $pilotID, $row['uuid'], 'filed', $pirepID);
+        markFreeFlightFiled($database, $pilotID, $row['uuid'], $pirepID);
         $isDiverted = $arrival !== $plannedArrival;
         if ($isNewPirep) {
             recordFiledFlightValues($database, $pilotID, $pirepID, $filedValues, $row['uuid'], $isDiverted ? $plannedArrival : null);

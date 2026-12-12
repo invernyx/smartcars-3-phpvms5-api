@@ -30,7 +30,10 @@ switch($_POST['type']) {
         refuse(400, 'Invalid type for type (expected `C` or `P` [Raw Type: `string`])', 'invalid_request');
 }
 
-$charterNumber = charterFlightNumber($database, $_POST['number']);
+$sentNumber = trim($_POST['number']);
+if(!isFlightNumberText($sentNumber))
+    refuse(422, 'number must be letters, digits or hyphens', 'invalid_request');
+$charterNumber = charterFlightNumber($database, $sentNumber);
 if($charterNumber === null)
     refuse(422, 'No airline is available for charter flights', 'invalid_request');
 $code = $charterNumber['code'];
@@ -71,7 +74,7 @@ $scheduleID = insertCharterSchedule($database, array(
     'number' => $flightNumber,
     'dep' => $_POST['departure'],
     'arr' => $_POST['arrival'],
-    'route' => implode(' ', $_POST['route']),
+    'route' => coreSafeRoute($_POST['route'], 'the charter ' . $code . $flightNumber),
     'aircraft' => $_POST['aircraft'],
     'level' => $_POST['cruise'],
     'distance' => nmToVaDistance($distance),

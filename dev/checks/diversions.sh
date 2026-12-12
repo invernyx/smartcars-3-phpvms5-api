@@ -399,3 +399,24 @@ expect_status 200
 pirep_id=$(printf '%s' "$BODY" | jq -r '.pirepID')
 [ "$(sql "SELECT CONCAT(pilotid, ' ', code, flightnum) FROM phpvms_pireps WHERE pirepid = '$pirep_id'")" = "1 VMS800" ] || fail "the retry did not file the flight"
 [ "$(pirep_data "$pirep_id")" = "$(printf '%s\tNULL' "$second_uuid")" ] || fail "unexpected PIREP data: $(pirep_data "$pirep_id")"
+
+check "flights/cancel by uuid cancels only that attempt of a booking, and the other attempt still completes"
+age_pireps
+bid=$(book 1 2)
+first_uuid=$(start_flight "$bid" "$session")
+request POST flights/update "$(update_body "{\"uuid\":\"$first_uuid\",\"bidID\":$bid}")" "$session"
+second_uuid=$(start_flight "$bid" "$session")
+# Positions are kept one per second per pilot and booking.
+sleep 1
+request POST flights/update "$(update_body "{\"uuid\":\"$second_uuid\",\"bidID\":$bid}")" "$session"
+request POST flights/cancel "{\"uuid\":\"$first_uuid\",\"bidID\":$bid}" "$session"
+expect_status 200
+[ "$(flight_row "$first_uuid")" = "$(printf 'cancelled\tNULL\tNULL')" ] || fail "the cancelled attempt: $(flight_row "$first_uuid")"
+[ "$(flight_row "$second_uuid")" = "$(printf 'open\tNULL\tNULL')" ] || fail "the other attempt: $(flight_row "$second_uuid")"
+[ "$(sql "SELECT COUNT(*) FROM smartCARS3_OngoingFlights WHERE uuid = '$first_uuid'")" = 0 ] || fail "the cancelled attempt's positions are still stored"
+[ "$(sql "SELECT COUNT(*) FROM smartCARS3_OngoingFlights WHERE uuid = '$second_uuid'")" = 1 ] || fail "the other attempt's positions were removed"
+request POST flights/complete "$(complete_body "{\"uuid\":\"$second_uuid\",\"bidID\":$bid}")" "$session"
+expect_status 200
+pirep_id=$(printf '%s' "$BODY" | jq -r '.pirepID')
+[ "$(flight_row "$second_uuid")" = "$(printf 'filed\t%s\tNULL' "$pirep_id")" ] || fail "the other attempt was not filed: $(flight_row "$second_uuid")"
+[ "$(flight_row "$first_uuid")" = "$(printf 'cancelled\tNULL\tNULL')" ] || fail "the cancelled attempt changed: $(flight_row "$first_uuid")"
