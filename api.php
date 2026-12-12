@@ -213,6 +213,7 @@ if (count($requestURL) > 0) {
 
     if (isset($signedRoutes[$route])) {
         if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            header('Allow: POST, OPTIONS, HEAD');
             refuse(405, 'Method not allowed', 'invalid_request');
         }
         require_once($handlerFolder . '/assets/signed-requests.php');

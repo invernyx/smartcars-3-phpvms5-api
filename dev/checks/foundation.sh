@@ -75,7 +75,10 @@ expect_tables_at_schema_6() {
     [ "$(sql 'SELECT MAX(version) FROM smartCARS3_Schema')" = 6 ] || fail "smartCARS3_Schema does not hold 6"
     local table
     for table in smartCARS3_Tokens smartCARS3_SignedNonces smartCARS3_RegistrationEvents smartCARS3_Housekeeping; do
-        [ "$(table_options "$table")" = InnoDB:utf8_general_ci ] || fail "$table options: $(table_options "$table")"
+        case "$(table_options "$table")" in
+            InnoDB:utf8_general_ci | InnoDB:utf8mb3_general_ci) ;;
+            *) fail "$table options: $(table_options "$table")" ;;
+        esac
     done
     [ "$(column_shapes smartCARS3_Tokens)" = "tokenHash:char:64:NO:null:ascii_bin:- pilotID:int:-:NO:null:-:- deviceReference:varchar:64:NO::ascii_bin:- isLink:tinyint:-:NO:0:-:- saltFingerprint:char:64:NO:null:ascii_bin:- createdAt:int:-:NO:null:-:- lastUsedAt:int:-:YES:null:-:-" ] || fail "smartCARS3_Tokens columns: $(column_shapes smartCARS3_Tokens)"
     [ "$(index_columns smartCARS3_Tokens PRIMARY)" = tokenHash ] || fail "smartCARS3_Tokens primary key: $(index_columns smartCARS3_Tokens PRIMARY)"

@@ -16,6 +16,25 @@ ROOT_MYSQL=(mysql --skip-ssl -h db -u root -proot)
 REGISTRATION_LOCK="smartcars_$(printf '%s' phpvms | md5sum | cut -c 1-8)_registration"
 EVENTS_OFFSET=0
 
+# A check stopped part way would leave the server strict, the trigger or the index behind for every later run.
+clean_up_registration_server() {
+    "${ROOT_MYSQL[@]}" -e "SET GLOBAL sql_mode = ''"
+    sql "DROP TRIGGER IF EXISTS smartcars_check_refuse_pilot_insert"
+    if [ "$(sql "SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'phpvms_pilots' AND INDEX_NAME = 'smartcarsCheckEmail'")" != 0 ]; then
+        sql "ALTER TABLE phpvms_pilots DROP INDEX smartcarsCheckEmail"
+    fi
+}
+
+REGISTRATION_PREVIOUS_EXIT_TRAP=$(trap -p EXIT)
+run_registration_exit_traps() {
+    clean_up_registration_server
+    if [ -n "$REGISTRATION_PREVIOUS_EXIT_TRAP" ]; then
+        eval "set -- ${REGISTRATION_PREVIOUS_EXIT_TRAP#trap -- }"
+        eval "$1"
+    fi
+}
+trap run_registration_exit_traps EXIT
+
 remove_listener() {
     rm -rf "$LISTENER_DIR"
     rm -f "$REFUSE_FLAG" "$THROW_FLAG" "$RACE_FLAG"
@@ -373,7 +392,7 @@ expect_json .status pending
 expect_json .pilotId "$NEW_PILOT"
 expect_json '.token | length > 0' true
 expect_sql "SELECT CONCAT_WS('|', firstname, lastname, email, code, location, hub, confirmed, retired, rankid, \`rank\`) FROM phpvms_pilots WHERE pilotid = $NEW_PILOT" 'Jane Van Der|Berg|jane.doe@example.com|VMS||KJFK|0|0|1|New Hire'
-expect_sql "SELECT LENGTH(salt) = 32 AND password REGEXP '^[0-9a-f]{32}\$' AND ABS(TIMESTAMPDIFF(SECOND, joindate, NOW())) < 60 AND lastip <> '' FROM phpvms_pilots WHERE pilotid = $NEW_PILOT" 1
+expect_sql "SELECT LENGTH(salt) = 32 AND password REGEXP '^[0-9a-f]{32}\$' AND ABS(TIMESTAMPDIFF(SECOND, joindate, NOW())) < 60 AND lastip = '' FROM phpvms_pilots WHERE pilotid = $NEW_PILOT" 1
 expect_sql "SELECT g.name FROM phpvms_groupmembers m JOIN phpvms_groups g ON g.groupid = m.groupid WHERE m.pilotid = $NEW_PILOT" 'Active Pilots'
 expect_sql "SELECT COUNT(*) FROM phpvms_activityfeed WHERE pilotid = $NEW_PILOT AND type = 2 AND refid = $NEW_PILOT" 1
 expect_sql "SELECT COUNT(*) FROM smartCARS3_RegistrationEvents WHERE kind = 'created'" 1

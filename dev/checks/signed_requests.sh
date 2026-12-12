@@ -295,6 +295,7 @@ for method in GET PUT DELETE PATCH; do
     request "$method" "$SIGNED_ROUTE" "$REVOKE_BODY" "" "${SIGNED_HEADERS[@]}"
     expect_status 405
     expect_json .message 'Method not allowed'
+    expect_header Allow 'POST, OPTIONS, HEAD'
     expect_json .code invalid_request
     expect_no_log "$REFUSED_LOG"
 done

@@ -45,7 +45,6 @@ define('REGISTRATION_EMAIL_COLUMN_DEFAULT_BYTES', 100);
 
 define('REGISTRATION_PASSWORD_RANDOM_BYTES', 32);
 define('REGISTRATION_SALT_RANDOM_BYTES', 16);
-define('REGISTRATION_LAST_IP_MAX_LENGTH', 25);
 define('REGISTRATION_ORIGIN', 'Registration');
 define('REGISTRATION_STATUS_PENDING', 'pending');
 define('REGISTRATION_CHARSET_PATTERN', '/\A[A-Za-z0-9_]+\z/');
@@ -305,19 +304,20 @@ function coreConnectionCharset()
  * Inserts the row RegistrationData::addUser would, with parameters: addUser pastes the address and the hub
  * into its SQL unescaped. The password is random and known to nobody; the pilot sets one with phpVMS's
  * password reset. The salt is random too, where addUser takes it from the time of day: phpVMS's
- * confirmation link accepts the pilot that holds it. A row inserted by a call that then fails is deleted.
+ * confirmation link accepts the pilot that holds it. The last IP stays empty: the request comes from the smartCARS
+ * servers, whose address every such pilot would share, and phpVMS fills it at the pilot's first website sign-in.
+ * A row inserted by a call that then fails is deleted.
  */
 function insertRegisteredPilot(Database $database, array $values, $salt)
 {
     $password = md5(bin2hex(random_bytes(REGISTRATION_PASSWORD_RANDOM_BYTES)) . $salt);
-    $lastIp = isset($_SERVER['REMOTE_ADDR']) ? substr((string) $_SERVER['REMOTE_ADDR'], 0, REGISTRATION_LAST_IP_MAX_LENGTH) : '';
     $isInserted = false;
     $pilotId = 0;
     try {
-        withPhpvmsWriteSession($database, function () use ($database, $values, $password, $salt, $lastIp, &$isInserted, &$pilotId) {
+        withPhpvmsWriteSession($database, function () use ($database, $values, $password, $salt, &$isInserted, &$pilotId) {
             tokenStoreExecute(
                 $database,
-                'INSERT INTO ' . dbPrefix . 'pilots (firstname, lastname, email, code, location, hub, password, salt, confirmed, joindate, lastip) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, NOW(), ?)',
+                'INSERT INTO ' . dbPrefix . 'pilots (firstname, lastname, email, code, location, hub, password, salt, confirmed, joindate, lastip) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, NOW(), \'\')',
                 array(
                     ucwords($values['firstname']),
                     ucwords($values['lastname']),
@@ -327,7 +327,6 @@ function insertRegisteredPilot(Database $database, array $values, $salt)
                     $values['hub'],
                     $password,
                     $salt,
-                    $lastIp,
                 )
             );
             $isInserted = true;
