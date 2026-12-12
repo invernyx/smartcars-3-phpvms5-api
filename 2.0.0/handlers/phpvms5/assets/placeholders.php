@@ -10,6 +10,7 @@ define('FREE_FLIGHT_AIRCRAFT_NAME', 'Unknown aircraft');
 define('FREE_FLIGHT_AIRCRAFT_ICAO', 'ZZZZ');
 define('FREE_FLIGHT_AIRPORT_MAX_LENGTH', 4);
 define('FREE_FLIGHT_NUMBER_MAX_LENGTH', 10);
+define('FREE_FLIGHT_DEFAULT_NUMBER', 'FREE');
 
 // Answers true when the lock is held, false on a timeout, null when MySQL could not be asked.
 function lockFreeFlights(Database $database, $name)
@@ -91,7 +92,8 @@ function freeFlightAirport(Database $database, $ident)
     return $rows === array() ? null : strtoupper($rows[0]['icao']);
 }
 
-function isFreeFlightNumber($number)
+// smartCARS takes a free flight's number from the FMS, the callsign or the registration, so other characters are dropped rather than refused.
+function cleanFreeFlightNumber($number)
 {
-    return is_string($number) && strlen($number) <= FREE_FLIGHT_NUMBER_MAX_LENGTH && isFlightNumberText($number);
+    return substr(preg_replace(FLIGHT_NUMBER_UNSAFE_CHARACTERS, '', trim($number)), 0, FREE_FLIGHT_NUMBER_MAX_LENGTH);
 }

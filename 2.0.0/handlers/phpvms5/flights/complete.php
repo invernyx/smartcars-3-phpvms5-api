@@ -190,9 +190,9 @@ function freeFlightFiledNumber(array $row, array $input)
     $sent = inputValue($input, 'flightNumber');
     if ($sent === null)
         return $row['flightnum'];
-    $number = is_string($sent) ? trim($sent) : '';
-    if (!isFreeFlightNumber($number)) {
-        error_log('smartCARS: flight ' . $row['uuid'] . ' keeps its flight number, the filed one is not 1 to ' . FREE_FLIGHT_NUMBER_MAX_LENGTH . ' letters, digits or hyphens');
+    $number = is_string($sent) ? cleanFreeFlightNumber($sent) : '';
+    if ($number === '') {
+        error_log('smartCARS: flight ' . $row['uuid'] . ' keeps its flight number, the filed one holds no letter, digit or hyphen');
         return $row['flightnum'];
     }
     return $number;

@@ -81,9 +81,8 @@ check "flights/free/start answers 422 invalid_request for a bad flight number, d
 set_module_config "'freeFlights' => true"
 session=$(login 1 password)
 for body in \
-    '{"flightNumber":"VMS12345678","departure":"KJFK"}' \
-    '{"flightNumber":"   ","departure":"KJFK"}' \
     '{"departure":"KJFK"}' \
+    '{"flightNumber":7,"departure":"KJFK"}' \
     '{"flightNumber":"VMS905"}' \
     '{"flightNumber":"VMS905","departure":""}' \
     '{"flightNumber":"VMS905","departure":"KJFK","arrival":7}' \
@@ -311,8 +310,8 @@ done
 [ "$(sql "SELECT state FROM smartCARS3_Flights WHERE uuid = '$uuid'")" = open ] || fail "the flight row is no longer open"
 [ "$(temporary_schedules)" = 0 ] || fail "a temporary schedule is left"
 
-check "flights/complete keeps a free flight's number when the one sent is not 1 to 10 characters"
-request POST flights/complete "$(free_complete_body "$uuid" '{"flightNumber":"VMS12345678"}')" "$session"
+check "flights/complete keeps a free flight's number when the one sent has no letter, digit or hyphen"
+request POST flights/complete "$(free_complete_body "$uuid" '{"flightNumber":"_ . _"}')" "$session"
 expect_status 200
 pirep_id=$(printf '%s' "$BODY" | jq -r '.pirepID')
 [ "$(sql "SELECT CONCAT(code, flightnum) FROM phpvms_pireps WHERE pirepid = '$pirep_id'")" = VMS952 ] || fail "unexpected flight number: $(sql "SELECT CONCAT(code, flightnum) FROM phpvms_pireps WHERE pirepid = '$pirep_id'")"
@@ -466,21 +465,17 @@ pirep_id=$(printf '%s' "$BODY" | jq -r '.pirepID')
 [ "$(sql "SELECT CONCAT(pilotid, ' ', code, flightnum) FROM phpvms_pireps WHERE pirepid = '$pirep_id'")" = "1 VMS800" ] || fail "the retry did not file the flight"
 [ "$(sql "SELECT COUNT(*) FROM phpvms_bids WHERE bidid = $bid")" = 1 ] || fail "the bid on VMS800 was removed by the retry"
 
-check "flights/free/start refuses a flight number that is not printable ASCII, and flights/complete keeps the start's number for one"
+check "flights/free/start drops the characters of a flight number outside printable ASCII, and flights/complete keeps the start's number when nothing is left"
 set_module_config "'freeFlights' => true"
 session=$(login 1 password)
-rows_before=$(sql "SELECT COUNT(*) FROM smartCARS3_Flights")
-free_start "$(jq -nc '{flightNumber: "ZZ\u4e2d1", departure: "KJFK", arrival: "KBOS"}')" "$session"
-expect_status 422
-expect_json '.code' invalid_request
-free_start "$(jq -nc '{flightNumber: "VMS9\u00e91", departure: "KJFK", arrival: "KBOS"}')" "$session"
-expect_status 422
-expect_json '.code' invalid_request
-[ "$(sql "SELECT COUNT(*) FROM smartCARS3_Flights")" = "$rows_before" ] || fail "a refused start wrote a flight row"
+uuid=$(free_flight_id "$(jq -nc '{flightNumber: "ZZ\u4e2d1", departure: "KJFK", arrival: "KBOS"}')" "$session")
+[ "$(sql "SELECT flightnum FROM smartCARS3_Flights WHERE uuid = '$uuid'")" = ZZ1 ] || fail "unexpected number: $(sql "SELECT flightnum FROM smartCARS3_Flights WHERE uuid = '$uuid'")"
+uuid=$(free_flight_id "$(jq -nc '{flightNumber: "VMS9\u00e91", departure: "KJFK", arrival: "KBOS"}')" "$session")
+[ "$(sql "SELECT flightnum FROM smartCARS3_Flights WHERE uuid = '$uuid'")" = VMS91 ] || fail "unexpected number: $(sql "SELECT flightnum FROM smartCARS3_Flights WHERE uuid = '$uuid'")"
 uuid=$(free_flight_id '{"flightNumber":"VMS961","departure":"KJFK","arrival":"KBOS"}' "$session")
-request POST flights/complete "$(free_complete_body "$uuid" "$(jq -nc '{flightNumber: "ZZ\u4e2d1"}')")" "$session"
+request POST flights/complete "$(free_complete_body "$uuid" "$(jq -nc '{flightNumber: "\u4e2d"}')")" "$session"
 expect_status 200
-[ "$(sql "SELECT CONCAT(code, flightnum) FROM phpvms_pireps WHERE pirepid = '$(printf '%s' "$BODY" | jq -r '.pirepID')'")" = VMS961 ] || fail "the non-ASCII number was not refused at filing"
+[ "$(sql "SELECT CONCAT(code, flightnum) FROM phpvms_pireps WHERE pirepid = '$(printf '%s' "$BODY" | jq -r '.pirepID')'")" = VMS961 ] || fail "the start's number was not kept"
 
 check "a free flight filed while its row cannot be marked answers the PIREP, and a retry finds it without filing again"
 set_module_config "'freeFlights' => true"

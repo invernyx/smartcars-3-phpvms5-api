@@ -959,8 +959,8 @@
                                 "properties": {
                                     "number": {
                                         "type": "string",
-                                        "pattern": "^[A-Za-z0-9-]+$",
-                                        "description": "Letters, digits or hyphens after trimming; any other character answers 422 invalid_request. A three-letter prefix that is an enabled airline's code names the airline, any other three-letter prefix is dropped and the flight filed under the site's first enabled airline"
+                                        "pattern": "^\\s*[A-Za-z0-9-]+\\s*$",
+                                        "description": "Trimmed first, then letters, digits or hyphens only; any other character answers 422 invalid_request. A three-letter prefix that is an enabled airline's code names the airline, any other three-letter prefix is dropped and the flight filed under the site's first enabled airline"
                                     },
                                     "departure": {
                                         "type": "string",
@@ -1830,9 +1830,7 @@
                                     },
                                     "flightNumber": {
                                         "type": "string",
-                                        "minLength": 1,
-                                        "maxLength": 10,
-                                        "description": "Optional, free flights only. The flight number, replacing the one the flight was started with; one that is not 1 to 10 letters, digits or hyphens after trimming is ignored and logged"
+                                        "description": "Optional, free flights only. The flight number, replacing the one the flight was started with, cleaned as at flights/free/start (letters, digits and hyphens kept, cut to 10); one with none of them is ignored and logged"
                                     }
                                 }
                             }
@@ -2115,10 +2113,7 @@
                                 "properties": {
                                     "flightNumber": {
                                         "type": "string",
-                                        "minLength": 1,
-                                        "maxLength": 10,
-                                        "description": "1 to 10 letters, digits or hyphens after trimming; anything else answers 422 invalid_request. Split at filing: a three-letter prefix that is an enabled airline's code names the airline, else the whole number is filed under the site's first enabled airline",
-                                        "pattern": "^[A-Za-z0-9-]{1,10}$"
+                                        "description": "Trimmed, then cleaned: only letters, digits and hyphens are kept, cut to 10 characters, and FREE is used when nothing is left; never refused for its characters (a missing or non-string value answers 422 invalid_request). Split at filing: a three-letter prefix that is an enabled airline's code names the airline, else the whole number is filed under the site's first enabled airline"
                                     },
                                     "departure": {
                                         "type": "string",

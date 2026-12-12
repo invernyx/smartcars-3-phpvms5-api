@@ -28,30 +28,36 @@ other_bid_count() {
 # The seed's PIREP 1 is VMS100; phpVMS answers a second PIREP of a flight within PIREP_TIME_CHECK minutes with the first one.
 sql "UPDATE phpvms_pireps SET submitdate = submitdate - INTERVAL 1 DAY"
 other_bid=$(book 7 1)
-unsafe_numbers=("'OR 1 OR'" 'AB\' '=1' 'VMS 1' 'VMS.1' 'VMS12345678')
+cleaned_numbers=("'OR 1 OR'=OR1OR" 'AB\=AB' '=1=1' 'DAL 1421=DAL1421' 'TFD_1=TFD1' 'VMS.1=VMS1' 'VMS12345678=VMS1234567' '...=FREE' '   =FREE' 'G-ABCD=G-ABCD')
 
-check "flights/free/start refuses a flight number other than 1 to 10 letters, digits or hyphens with 422 invalid_request"
+check "flights/free/start keeps only the letters, digits and hyphens of a flight number, cut to 10, and starts FREE when none is left"
 set_module_config "'freeFlights' => true"
 session=$(login 1 password)
-for number in "${unsafe_numbers[@]}"; do
+for pair in "${cleaned_numbers[@]}"; do
+    number="${pair%=*}"
+    expected="${pair##*=}"
     request POST flights/free/start "$(jq -nc --arg number "$number" '{flightNumber: $number, departure: "KJFK", arrival: "KBOS"}')" "$session"
-    if [ "$STATUS" != 422 ] || [ "$(printf '%s' "$BODY" | jq -r '.code' 2>/dev/null)" != invalid_request ]; then
+    if [ "$STATUS" != 200 ]; then
         fail "$number answered $STATUS: $BODY"
+        continue
     fi
+    uuid=$(printf '%s' "$BODY" | jq -r '.trackingID')
+    stored=$(sql "SELECT flightnum FROM smartCARS3_Flights WHERE uuid = '$uuid'")
+    [ "$stored" = "$expected" ] || fail "$number: stored $stored, expected $expected"
 done
-[ "$(sql "SELECT COUNT(*) FROM smartCARS3_Flights")" = 0 ] || fail "a refused start wrote a flight row"
-request POST flights/free/start '{"flightNumber":"G-ABCD","departure":"KJFK","arrival":"KBOS"}' "$session"
-expect_status 200
 
-check "flights/complete of a free flight keeps the start's number when the one sent has other characters, and touches no other pilot's booking"
+check "flights/complete of a free flight files the cleaned number sent, keeps the start's when none is left, and touches no other pilot's booking"
 set_module_config "'freeFlights' => true"
 session=$(login 1 password)
-for number in "'OR 1 OR'" 'AB\'; do
+for pair in "'OR 1 OR'=VMSOR1OR" 'AB\=VMSAB' "'\\'=VMS960" '...=VMS960'; do
+    number="${pair%=*}"
+    expected="${pair##*=}"
     uuid=$(free_flight_id '{"flightNumber":"VMS960","departure":"KJFK","arrival":"KBOS"}' "$session")
     request POST flights/complete "$(complete_body "$(jq -nc --arg uuid "$uuid" --arg number "$number" '{uuid: $uuid, flightNumber: $number}')")" "$session"
     expect_status 200
     pirep_id=$(printf '%s' "$BODY" | jq -r '.pirepID')
-    [ "$(sql "SELECT CONCAT(code, flightnum) FROM phpvms_pireps WHERE pirepid = '$pirep_id'")" = VMS960 ] || fail "$number: unexpected number: $(sql "SELECT CONCAT(code, flightnum) FROM phpvms_pireps WHERE pirepid = '$pirep_id'")"
+    filed=$(sql "SELECT CONCAT(code, flightnum) FROM phpvms_pireps WHERE pirepid = '$pirep_id'")
+    [ "$filed" = "$expected" ] || fail "$number: filed $filed, expected $expected"
     sql "UPDATE phpvms_pireps SET submitdate = submitdate - INTERVAL 1 DAY"
 done
 [ "$(other_bid_count)" = 1 ] || fail "another pilot's booking was removed"
