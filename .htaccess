@@ -1,5 +1,9 @@
 RewriteEngine On
-CGIPassAuth On
+<IfModule mod_version.c>
+    <IfVersion >= 2.4.13>
+        CGIPassAuth On
+    </IfVersion>
+</IfModule>
 RewriteRule .* - [e=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
 RewriteRule ^[0-9]+\.[0-9]+\.[0-9]+/ - [F]
 RewriteRule ^api/([^/]+) api.php

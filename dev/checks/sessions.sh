@@ -59,7 +59,7 @@ fi
 
 check "a 1.0.2 sessions table gains the new columns and keeps its rows"
 drop_module_tables
-sql "CREATE TABLE smartCARS3_Sessions (pilotID int(11) NOT NULL, sessionID varchar(256) NOT NULL, expiry int(11) NOT NULL, PRIMARY KEY(pilotID, sessionID))"
+sql "CREATE TABLE smartCARS3_Sessions (pilotID int(11) NOT NULL, sessionID varchar(256) NOT NULL, expiry int(11) NOT NULL, PRIMARY KEY(pilotID, sessionID)) DEFAULT CHARSET=latin1"
 upgraded_session="$RAW_HEADER.$(base64url '{"sub":1,"exp":9999999990}').upgraded"
 sql "INSERT INTO smartCARS3_Sessions (pilotID, sessionID, expiry) VALUES (1, '$upgraded_session', 9999999990)"
 request GET pilot/statistics "" "$upgraded_session"
