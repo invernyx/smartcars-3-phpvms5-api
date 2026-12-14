@@ -317,7 +317,7 @@ expect_status 204
 expect_log 'smartCARS: the airline test key smartcars-airline-test-key.pem is trusted on this dev site'
 
 check "the derived script URL holds the module folder's path under the phpVMS root, links resolved"
-MODULE_URL="${SIGNER_URL%/*}" request GET script-url-check.php?v=2.1.0
+MODULE_URL="${SIGNER_URL%/*}" request GET script-url-check.php?v=2.2.0
 expect_status 200
 expect_json '.failures | join("; ")' ''
 expect_json .cases 7

@@ -1,6 +1,6 @@
-NUDGE_BODY='{"reason":"release","tag":"v2.1.1"}'
+NUDGE_BODY='{"reason":"release","tag":"v2.2.1"}'
 READONLY_MODULE_URL="${MODULE_URL/\/smartcars\//\/smartcars-readonly\/}"
-SAMPLES_CHECK_URL="${MODULE_URL%/smartcars/*}/smartcars-dev/module-verifier-samples-check.php?v=2.1.0"
+SAMPLES_CHECK_URL="${MODULE_URL%/smartcars/*}/smartcars-dev/module-verifier-samples-check.php?v=2.2.0"
 
 auto_update_state() {
     sql "SELECT CONCAT_WS('|', IFNULL(lastNudgeAt, '-'), IFNULL(rolledBackVersion, '-'), IFNULL(lastResultVersion, '-'), IFNULL(lastResult, '-')) FROM smartCARS3_AutoUpdate WHERE id = 1"

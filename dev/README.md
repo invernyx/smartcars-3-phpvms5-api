@@ -69,10 +69,10 @@ expect_json 'length' 1
 ## Release archive
 
 ```sh
-dev/build-release.sh 2.1.0
+dev/build-release.sh 2.2.0
 ```
 
-Writes `dist/smartcars-phpvms5-api-2.1.0.zip` with `api.php`, `.htaccess`, `smartcars-config.sample.php` when present, `LICENSE`, `README.md` and the version folder, taken from the committed `HEAD`. It refuses when another version folder exists or when those paths have uncommitted or untracked changes.
+Writes `dist/smartcars-phpvms5-api-2.2.0.zip` with `api.php`, `.htaccess`, `smartcars-config.sample.php` when present, `LICENSE`, `README.md` and the version folder, taken from the committed `HEAD`. It refuses when another version folder exists or when those paths have uncommitted or untracked changes.
 
 ## Signed sample analyses
 

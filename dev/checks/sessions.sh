@@ -211,7 +211,7 @@ expect_status 200
 expect_json .pirepsFiled 1
 request GET "/?v=../../x"
 expect_status 200
-expect_json .apiVersion 2.1.0
+expect_json .apiVersion 2.2.0
 
 check "the sign-in routes are open whatever their case"
 request GET pilot/Resume
@@ -223,9 +223,9 @@ request GET pilot/LOGIN
 expect_status 405
 
 check "the version folder and the config file are not served"
-site_request GET 2.1.0/handlers/phpvms5/assets/module.php
+site_request GET 2.2.0/handlers/phpvms5/assets/module.php
 expect_status 403
-site_request GET 2.1.0/handlers/phpvms5/pilot/statistics.php
+site_request GET 2.2.0/handlers/phpvms5/pilot/statistics.php
 expect_status 403
 site_request GET smartcars-config.php
 expect_status 403

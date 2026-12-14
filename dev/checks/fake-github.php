@@ -4,7 +4,7 @@
 // honours only where SMARTCARS_DEV_SITE is true.
 //
 //   POST /admin                    sets what the fake answers: {"latest": [<release> | null, ...], "delaySec": n}
-//                                  a release is {"tag": "v2.1.1", "variant": "<asset variant>", "release": "<release variant>"};
+//                                  a release is {"tag": "v2.2.1", "variant": "<asset variant>", "release": "<release variant>"};
 //                                  the list is answered in order, its last entry again from then on; null is no release (404)
 //   GET  /admin                    the state, with the number of requests each route got
 //   GET  /repos/.../releases/latest

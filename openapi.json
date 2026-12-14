@@ -1,7 +1,7 @@
 {
     "openapi": "3.1.0",
     "info": {
-        "version": "2.1.0",
+        "version": "2.2.0",
         "title": "smartCARS 3 Public API"
     },
     "paths": {
@@ -3029,7 +3029,7 @@
                                                 ],
                                                 "minimum": 0,
                                                 "maximum": 100,
-                                                "description": "The score sent when the PIREP was filed, 1 to 100, or null when none was stored (a PIREP filed before 2.1.0 or by another client, or a score of 0)"
+                                                "description": "The score sent when the PIREP was filed, 1 to 100, or null when none was stored (a PIREP filed before 2.2.0 or by another client, or a score of 0)"
                                             }
                                         }
                                     }
@@ -4083,7 +4083,7 @@
                 "tags": [
                     "smartCARS registration and tokens"
                 ],
-                "description": "Sent by the smartCARS servers only, never by the smartCARS app: the request is signed for this site's smartCARS script URL and for this route's purpose (exchange), and checked against the public keys bundled in the module (assets/smartcars-keys.php); there is nothing to configure besides the settings. The body is the raw JSON text the signature covers, at most 4096 bytes, read as sent (never as form fields). POST only: another method answers 405 invalid_request, OPTIONS and HEAD the capability header. Issues the smartCARS token smartCARS keeps for the pilot whose session is sent, so smartCARS no longer needs to keep the session. phpVMS 5 has no API key: the apiKey field carries a live session this module issued since 2.1.0 (the one pilot/login answered when the pilot linked the airline in smartCARS, or the one smartcars/register answered); a session stored by 1.0.x, and a smartCARS token, are refused. The token issued is not counted among the pilot's 20 device tokens and never ends for being unused. Only available while the tokens setting is on (capability smartcars-tokens, named on smartcars/token).",
+                "description": "Sent by the smartCARS servers only, never by the smartCARS app: the request is signed for this site's smartCARS script URL and for this route's purpose (exchange), and checked against the public keys bundled in the module (assets/smartcars-keys.php); there is nothing to configure besides the settings. The body is the raw JSON text the signature covers, at most 4096 bytes, read as sent (never as form fields). POST only: another method answers 405 invalid_request, OPTIONS and HEAD the capability header. Issues the smartCARS token smartCARS keeps for the pilot whose session is sent, so smartCARS no longer needs to keep the session. phpVMS 5 has no API key: the apiKey field carries a live session this module issued since 2.2.0 (the one pilot/login answered when the pilot linked the airline in smartCARS, or the one smartcars/register answered); a session stored by 1.0.x, and a smartCARS token, are refused. The token issued is not counted among the pilot's 20 device tokens and never ends for being unused. Only available while the tokens setting is on (capability smartcars-tokens, named on smartcars/token).",
                 "parameters": [
                     {
                         "$ref": "#/components/parameters/SmartcarsKeyId"
@@ -4476,7 +4476,7 @@
                     },
                     "code": {
                         "type": "string",
-                        "description": "Set on the refusals added or changed in 2.1.0, invalid_request on every refusal of invalid request data; see the Refusal schema"
+                        "description": "Set on the refusals added or changed in 2.2.0, invalid_request on every refusal of invalid request data; see the Refusal schema"
                     }
                 }
             },
@@ -4804,7 +4804,7 @@
                 }
             },
             "Refusal": {
-                "description": "A refusal added or changed in 2.1.0: a readable message and a stable code",
+                "description": "A refusal added or changed in 2.2.0: a readable message and a stable code",
                 "type": "object",
                 "required": [
                     "message",
