@@ -41,7 +41,7 @@
                                         },
                                         "capabilities": {
                                             "type": "array",
-                                            "description": "The optional features this backend supports, sorted: arrival-search, auto-update (only while the autoUpdate setting is on and the server can update the module: PHP's OpenSSL and Zip extensions, curl or allow_url_fopen, and write access to the module folder, its top-level files and every folder of the installed version), destination-routes, flight-destinations, flight-phases (flights/update accepts the generic phase names PRE_FLIGHT, TAXI_OUT, TAXI_IN and COMPLETE), flight-analyses, verified-analyses (only when PHP has OpenSSL), divert (only while the diversions setting is on), free-flights (only while the freeFlights setting is on), smartcars-tokens (only while the tokens setting is on) and smartcars-register (only while the registration and tokens settings are both on); the last two only while a bundled smartCARS public key loads as a P-256 key. The same names as the X-SmartCARS-Capability response header",
+                                            "description": "The optional features this backend supports, sorted: arrival-search, auto-update (only while the autoUpdate setting is on and the server can update the module: PHP's OpenSSL and Zip extensions, curl or allow_url_fopen, and write access to the module folder, its top-level files and every folder of the installed version), destination-routes, flight-destinations, flight-phases (flights/update accepts the generic phase names PRE_FLIGHT, TAXI_OUT, TAXI_IN and COMPLETE), flight-update-batch (flights/update/batch), flight-analyses, verified-analyses (only when PHP has OpenSSL), divert (only while the diversions setting is on), free-flights (only while the freeFlights setting is on), smartcars-tokens (only while the tokens setting is on) and smartcars-register (only while the registration and tokens settings are both on); the last two only while a bundled smartCARS public key loads as a P-256 key. The same names as the X-SmartCARS-Capability response header",
                                             "items": {
                                                 "type": "string"
                                             }
@@ -1461,6 +1461,206 @@
                             "application/json": {
                                 "schema": {
                                     "type": "object",
+                                    "$ref": "#/components/schemas/Refusal"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/flights/update/batch": {
+            "post": {
+                "summary": "Update several flights",
+                "security": [],
+                "description": "Sent by the smartCARS servers, which relay the position updates of the airline's pilots: the updates of up to 50 flights in one request, each with its own pilot's session or smartCARS token, so the request carries no Authorization header. POST only: another method answers 405 invalid_request, OPTIONS and HEAD the capability header (capability flight-update-batch, always listed). Each update is checked and applied as POST flights/update would with that session, and answered with the status and body flights/update would have answered; one update refused never stops the others. An update's events are ignored: this module keeps no live flight log.",
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "updates"
+                                ],
+                                "properties": {
+                                    "updates": {
+                                        "type": "array",
+                                        "minItems": 1,
+                                        "maxItems": 50,
+                                        "items": {
+                                            "type": "object",
+                                            "required": [
+                                                "token",
+                                                "update"
+                                            ],
+                                            "properties": {
+                                                "token": {
+                                                    "type": "string",
+                                                    "description": "The pilot's session or smartCARS token, as sent in the Authorization header of flights/update"
+                                                },
+                                                "update": {
+                                                    "description": "A flights/update body",
+                                                    "type": "object",
+                                                    "required": [
+                                                        "latitude",
+                                                        "longitude",
+                                                        "heading",
+                                                        "altitude",
+                                                        "groundSpeed",
+                                                        "distanceRemaining",
+                                                        "timeRemaining",
+                                                        "route",
+                                                        "network"
+                                                    ],
+                                                    "properties": {
+                                                        "bidID": {
+                                                            "oneOf": [
+                                                                {
+                                                                    "type": "integer",
+                                                                    "format": "int32"
+                                                                },
+                                                                {
+                                                                    "type": "string"
+                                                                }
+                                                            ],
+                                                            "description": "The booking. Optional when uuid names one of the pilot's flights; one of uuid and bidID is required"
+                                                        },
+                                                        "latitude": {
+                                                            "type": "number",
+                                                            "format": "float",
+                                                            "minimum": -90,
+                                                            "maximum": 90
+                                                        },
+                                                        "longitude": {
+                                                            "type": "number",
+                                                            "format": "float",
+                                                            "minimum": -180,
+                                                            "maximum": 180
+                                                        },
+                                                        "heading": {
+                                                            "type": "integer",
+                                                            "format": "int32",
+                                                            "minimum": 0,
+                                                            "maximum": 359
+                                                        },
+                                                        "altitude": {
+                                                            "type": "integer",
+                                                            "format": "int32",
+                                                            "minimum": -99999,
+                                                            "maximum": 99999
+                                                        },
+                                                        "groundSpeed": {
+                                                            "type": "integer",
+                                                            "format": "int32",
+                                                            "minimum": 0,
+                                                            "description": "A negative value is refused"
+                                                        },
+                                                        "distanceRemaining": {
+                                                            "type": "number",
+                                                            "format": "float",
+                                                            "minimum": 0,
+                                                            "description": "In nautical miles; stored for the ACARS map in the airline's UNITS, rounded"
+                                                        },
+                                                        "timeRemaining": {
+                                                            "type": "number",
+                                                            "format": "float",
+                                                            "minimum": 0
+                                                        },
+                                                        "route": {
+                                                            "type": "array",
+                                                            "items": {
+                                                                "type": "string",
+                                                                "pattern": "^((0?[1-9]|[1-2]\\d|3[0-6])[LCR]?)|([A-Z]{5})|([A-Z]{3})|([A-Z]{1-3})$"
+                                                            }
+                                                        },
+                                                        "phase": {
+                                                            "type": "string",
+                                                            "pattern": "^BOARDING|PRE_FLIGHT|PUSH_BACK|TAXI|TAXI_OUT|TAKE_OFF|REJECTED_TAKE_OFF|CLIMB_OUT|CLIMB|CRUISE|DESCENT|APPROACH|FINAL|LANDED|GO_AROUND|TAXI_TO_GATE|TAXI_IN|DEBOARDING|COMPLETE|DIVERTED$",
+                                                            "description": "The flight phase, compared without case: smartCARS 3's names, or the generic names PRE_FLIGHT, TAXI_OUT, TAXI_IN and COMPLETE (capability flight-phases), shown on the ACARS map like BOARDING, TAXI, TAXI_TO_GATE and DEBOARDING. An empty, missing or unknown value keeps the phase last shown for this flight"
+                                                        },
+                                                        "paused": {
+                                                            "type": "boolean",
+                                                            "description": "Optional. true shows Paused as the phase on the ACARS map while it lasts"
+                                                        },
+                                                        "network": {
+                                                            "type": "string",
+                                                            "pattern": "^Offline|VATSIM|PilotEdge|IVAO|POSCON$"
+                                                        },
+                                                        "aircraft": {
+                                                            "type": "integer",
+                                                            "description": "Required for a booked flight; optional for a free flight, which shows the aircraft it was started with"
+                                                        },
+                                                        "uuid": {
+                                                            "type": "string",
+                                                            "maxLength": 64,
+                                                            "description": "The tracking ID flights/start or flights/free/start answered. Compared exactly, case included; a value of more than 64 characters, or with characters other than printable ASCII, is an unknown flight"
+                                                        }
+                                                    }
+                                                },
+                                                "events": {
+                                                    "description": "Ignored by this module"
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "200 - One result per update, in the order sent",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "required": [
+                                        "results"
+                                    ],
+                                    "properties": {
+                                        "results": {
+                                            "type": "array",
+                                            "items": {
+                                                "type": "object",
+                                                "required": [
+                                                    "status",
+                                                    "body"
+                                                ],
+                                                "properties": {
+                                                    "status": {
+                                                        "type": "integer",
+                                                        "format": "int32",
+                                                        "description": "The status flights/update would have answered: 200 when the update was applied or the flight was already filed or cancelled, else 400, 401, 403, 404, 409 or 500 as described there"
+                                                    },
+                                                    "body": {
+                                                        "type": "object",
+                                                        "description": "The body flights/update would have answered: {} for a 200, else an Error, UnauthorizedError or Refusal"
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "405": {
+                        "description": "405 - The POST method was not used (`invalid_request`)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Refusal"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "422 - The body is not { updates: [...] } with 1 to 50 updates (`invalid_request`); nothing is applied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
                                     "$ref": "#/components/schemas/Refusal"
                                 }
                             }
