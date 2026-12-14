@@ -34,19 +34,52 @@ for ($i = 0; $i < count($requestURL);) {
         $foundAPI = true;
 }
 
-function error($httpCode, $message, $exit = true)
+class RouteAnswer extends Exception
 {
-    http_response_code($httpCode);
-    echo (json_encode(array('message' => $message)));
+    public $status;
+    public $body;
+
+    public function __construct($status, array $body)
+    {
+        parent::__construct(isset($body['message']) ? $body['message'] : '');
+        $this->status = $status;
+        $this->body = $body;
+    }
+}
+
+$answerCatchDepth = 0;
+
+function sendRouteAnswer($status, array $body, $exit = true)
+{
+    // Inside catchRouteAnswer, a refusal from a shared helper ends one batch entry instead of the whole request.
+    if ($GLOBALS['answerCatchDepth'] > 0)
+        throw new RouteAnswer($status, $body);
+    http_response_code($status);
+    echo (json_encode($body));
     if ($exit)
         exit;
 }
 
+function catchRouteAnswer(callable $work)
+{
+    $GLOBALS['answerCatchDepth']++;
+    try {
+        return $work();
+    } catch (RouteAnswer $answer) {
+        return array('status' => $answer->status, 'body' => $answer->body);
+    } finally {
+        $GLOBALS['answerCatchDepth']--;
+    }
+}
+
+function error($httpCode, $message, $exit = true)
+{
+    sendRouteAnswer($httpCode, array('message' => $message), $exit);
+}
+
 function refuse($status, $message, $code)
 {
-    http_response_code($status);
-    echo (json_encode(array('message' => $message, 'code' => $code)));
-    exit;
+    sendRouteAnswer($status, array('message' => $message, 'code' => $code));
 }
 
 function assertData($source, $data)
@@ -187,7 +220,7 @@ if (count($requestURL) > 0) {
         'pilot/login', 'pilot/resume', 'pilot/verify', 'pilot/statistics',
         'flights/book', 'flights/bookings', 'flights/cancel', 'flights/charter', 'flights/complete',
         'flights/destinations', 'flights/divert', 'flights/free/start', 'flights/rebook', 'flights/search',
-        'flights/search/arrivals', 'flights/start', 'flights/unbook', 'flights/update',
+        'flights/search/arrivals', 'flights/start', 'flights/unbook', 'flights/update', 'flights/update/batch',
         'pireps/analyses', 'pireps/analyses/search', 'pireps/details', 'pireps/latest', 'pireps/search',
         'data/aircraft', 'data/airports', 'data/news',
         'smartcars/register', 'smartcars/token', 'smartcars/token/exchange', 'smartcars/token/revoke',
@@ -198,6 +231,8 @@ if (count($requestURL) > 0) {
     $signedRoutes = array('smartcars/register' => 'register', 'smartcars/token' => 'token', 'smartcars/token/exchange' => 'exchange', 'smartcars/token/revoke' => 'revoke');
     // smartCARS's update nudge, signed over its raw body in headers of its own; it carries no session either.
     $isNudgeRoute = $route === 'auto-update';
+    // Each entry of a batch carries its own pilot's session; the request carries none.
+    $isBatchRoute = $route === 'flights/update/batch';
     if (!in_array($route, $routes, true)) {
         error(404, 'The handler provided could not be found');
     }
@@ -228,26 +263,32 @@ if (count($requestURL) > 0) {
             require_once($handlerFolder . '/assets/signed-requests.php');
             $signedBody = verifiedSignedBody($database, $signedRoutes[$route], $signedRawBody);
         }
+    } else if ($isBatchRoute) {
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            header('Allow: POST, OPTIONS, HEAD');
+            refuse(405, 'Method not allowed', 'invalid_request');
+        }
+        $json = json_decode(file_get_contents('php://input'), true);
+        $_POST = is_array($json) ? $json : array();
     } else if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $json = json_decode(file_get_contents('php://input'), true);
         if ($json !== null)
             $_POST = $json;
     }
 
-    if (!isset($signedRoutes[$route]) && !$isNudgeRoute && !in_array($route, $openRoutes, true)) {
+    if (!isset($signedRoutes[$route]) && !$isNudgeRoute && !$isBatchRoute && !in_array($route, $openRoutes, true)) {
         $sessionID = '';
         if (isset($_SERVER['HTTP_AUTHORIZATION']) && stripos($_SERVER['HTTP_AUTHORIZATION'], 'Bearer ') === 0) {
             $sessionID = trim(substr($_SERVER['HTTP_AUTHORIZATION'], 7));
         }
-        $pilot = findSessionPilot($database, $sessionID);
-        if ($pilot === null) {
-            error(401, 'The session provided is not valid');
+        $session = pilotForSession($database, $sessionID);
+        if (!isset($session['pilotID'])) {
+            if ($session['code'] === null)
+                error($session['status'], $session['message']);
+            refuse($session['status'], $session['message'], $session['code']);
         }
-        $refusal = pilotRefusal($pilot);
-        if ($refusal !== null) {
-            refuse($refusal[0], $refusal[1], $refusal[2]);
-        }
-        $pilotID = intval($pilot['pilotid']);
+        $pilot = $session['pilot'];
+        $pilotID = $session['pilotID'];
     }
 
     $routeFile = $handlerFolder . '/' . $route . '.php';

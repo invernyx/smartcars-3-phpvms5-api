@@ -12,6 +12,7 @@ function routeCapabilityMap()
         'flights/destinations' => array('flight-destinations', 'destination-routes'),
         'flights/divert' => array('divert'),
         'flights/free/start' => array('free-flights'),
+        'flights/update/batch' => array('flight-update-batch'),
         'pireps/analyses' => array('flight-analyses', 'verified-analyses'),
         'pireps/analyses/search' => array('flight-analyses', 'verified-analyses'),
         'smartcars/register' => array('smartcars-register'),

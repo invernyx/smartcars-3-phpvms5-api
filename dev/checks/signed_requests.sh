@@ -345,4 +345,4 @@ request OPTIONS "$SIGNED_ROUTE"
 expect_status 200
 expect_header X-SmartCARS-Capability ''
 request GET /
-expect_json '.capabilities | join(",")' arrival-search,destination-routes,divert,flight-analyses,flight-destinations,flight-phases,smartcars-tokens,verified-analyses
+expect_json '.capabilities | join(",")' arrival-search,destination-routes,divert,flight-analyses,flight-destinations,flight-phases,flight-update-batch,smartcars-tokens,verified-analyses

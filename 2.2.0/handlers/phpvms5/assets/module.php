@@ -242,3 +242,14 @@ function pilotRefusal(array $pilot)
         return array(403, 'This pilot account is suspended', 'pilot_suspended');
     return null;
 }
+
+function pilotForSession(Database $database, $sessionID)
+{
+    $pilot = findSessionPilot($database, $sessionID);
+    if ($pilot === null)
+        return array('status' => 401, 'message' => 'The session provided is not valid', 'code' => null);
+    $refusal = pilotRefusal($pilot);
+    if ($refusal !== null)
+        return array('status' => $refusal[0], 'message' => $refusal[1], 'code' => $refusal[2]);
+    return array('pilotID' => intval($pilot['pilotid']), 'pilot' => $pilot);
+}

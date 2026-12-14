@@ -26,7 +26,7 @@ dev/check.sh            # every area
 dev/check.sh basics     # one or more areas
 ```
 
-`check.sh` runs `php -l` on `api.php` and every PHP file of the version folder in the `web` container, then the checks in the `checks` container. It exits non-zero if either fails. Each area is `dev/checks/<area>.sh`; the fixtures are reloaded and the config overrides and the module's `smartcars-config.php` cleared before each one. `seed.sql` empties the module's own tables too, so each area starts with no flight, filing or analysis; the free flight placeholders (`XXXX`, `SC-FREE`) exist only once an area has started a free flight. The flights in progress are checked in `flight_table`, `diversions` and `free_flights`, the analyses in `analyses`, and the flight numbers and route waypoints the module lets through to phpVMS in `core_input`.
+`check.sh` runs `php -l` on `api.php` and every PHP file of the version folder in the `web` container, then the checks in the `checks` container. It exits non-zero if either fails. Each area is `dev/checks/<area>.sh`; the fixtures are reloaded and the config overrides and the module's `smartcars-config.php` cleared before each one. `seed.sql` empties the module's own tables too, so each area starts with no flight, filing or analysis; the free flight placeholders (`XXXX`, `SC-FREE`) exist only once an area has started a free flight. The flights in progress are checked in `flight_table`, `diversions` and `free_flights`, the batched flight updates in `update_batch`, the analyses in `analyses`, and the flight numbers and route waypoints the module lets through to phpVMS in `core_input`.
 
 ## Seed data
 
