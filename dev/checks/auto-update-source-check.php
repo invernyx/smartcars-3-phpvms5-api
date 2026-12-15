@@ -183,6 +183,21 @@ foreach ($healthHops as $hop) {
     $healthHopAllowed[implode(' ', $hop)] = isAutoUpdateHealthRedirectAllowed($hop[0], $hop[1], $hop[2]);
 }
 
+$healthSequences = array(
+    array('http://web/smartcars/api/phpvms5/', 'https://web/x/', 'http://web/elsewhere/'),
+    array('http://web/smartcars/api/phpvms5/', 'https://web:443/x/'),
+    array('http://web/smartcars/api/phpvms5/', 'http://web/x/', 'http://web/y/'),
+);
+$healthSequenceAllowed = array();
+foreach ($healthSequences as $sequence) {
+    $isAllowed = autoUpdateHealthRedirectRule($sequence[0]);
+    $answers = array();
+    foreach ($sequence as $hop => $url) {
+        $answers[] = $isAllowed($url, $hop) ? 'allowed' : 'refused';
+    }
+    $healthSequenceAllowed[implode(' ', $sequence)] = implode(',', $answers);
+}
+
 $fetches = array();
 $asset = '/' . $release . '/smartcars-phpvms5-api-' . $release . '.zip';
 foreach (array('curl', 'streams') as $client) {
@@ -204,4 +219,4 @@ $clients = array(
     'this PHP' => autoUpdateHttpClient(),
 );
 
-echo json_encode(array('releaseUrl' => autoUpdateReleaseUrl(), 'allowed' => $allowed, 'assetAllowed' => $assetAllowed, 'healthAllowed' => $healthAllowed, 'healthHopAllowed' => $healthHopAllowed, 'fetches' => $fetches, 'clients' => $clients));
+echo json_encode(array('releaseUrl' => autoUpdateReleaseUrl(), 'allowed' => $allowed, 'assetAllowed' => $assetAllowed, 'healthAllowed' => $healthAllowed, 'healthHopAllowed' => $healthHopAllowed, 'healthSequenceAllowed' => $healthSequenceAllowed, 'fetches' => $fetches, 'clients' => $clients));

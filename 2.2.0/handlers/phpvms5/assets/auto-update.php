@@ -677,18 +677,23 @@ function isAutoUpdateHealthRedirectAllowed($healthUrl, $previousUrl, $url)
     return $parts['scheme'] === 'https' && $parts['port'] === 443;
 }
 
-function autoUpdateHealthAnswer($healthUrl)
+// The address check for one health check's hops, in order: each call is the next hop, the first the URL itself.
+function autoUpdateHealthRedirectRule($healthUrl)
 {
     $previousUrl = $healthUrl;
-    $isAllowed = function ($url) use ($healthUrl, &$previousUrl) {
+    return function ($url) use ($healthUrl, &$previousUrl) {
         if (!isAutoUpdateHealthRedirectAllowed($healthUrl, $previousUrl, $url)) {
             return false;
         }
         $previousUrl = $url;
         return true;
     };
+}
+
+function autoUpdateHealthAnswer($healthUrl)
+{
     try {
-        $answer = autoUpdateHttpGet($healthUrl, 'application/json', AUTO_UPDATE_HEALTH_TIMEOUT_SEC, AUTO_UPDATE_MAX_JSON_BYTES, null, $isAllowed, AUTO_UPDATE_MAX_HEALTH_REDIRECTS, null, array(AUTO_UPDATE_HEALTH_CHECK_HEADER));
+        $answer = autoUpdateHttpGet($healthUrl, 'application/json', AUTO_UPDATE_HEALTH_TIMEOUT_SEC, AUTO_UPDATE_MAX_JSON_BYTES, null, autoUpdateHealthRedirectRule($healthUrl), AUTO_UPDATE_MAX_HEALTH_REDIRECTS, null, array(AUTO_UPDATE_HEALTH_CHECK_HEADER));
     } catch (AutoUpdateFailure $e) {
         return array('version' => null, 'problem' => 'the health check failed: ' . $e->getMessage());
     }

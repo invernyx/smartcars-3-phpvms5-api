@@ -541,6 +541,9 @@ health_hops_allowed=$(printf '%s' "$answer" | jq -r '.healthHopAllowed | to_entr
 expected_health_hops_allowed="$http_origin http://web/x/ http://web/elsewhere/,$http_origin https://web/x/ https://web/elsewhere/,$https_origin https://web/x/ https://web:443/elsewhere/"
 [ "$health_hops_allowed" = "$expected_health_hops_allowed" ] || fail "health redirect hops allowed (origin, previous hop, target): $health_hops_allowed"
 [ "$(printf '%s' "$answer" | jq -r '.healthHopAllowed | length')" = 4 ] || fail "the source check answered: $answer"
+health_sequences=$(printf '%s' "$answer" | jq -r '.healthSequenceAllowed | to_entries | map(.key + " = " + .value) | join(";")')
+expected_health_sequences="$http_origin https://web/x/ http://web/elsewhere/ = allowed,allowed,refused;$http_origin https://web:443/x/ = allowed,allowed;$http_origin http://web/x/ http://web/y/ = allowed,allowed,allowed"
+[ "$health_sequences" = "$expected_health_sequences" ] || fail "the health check's redirect rule, hop by hop: $health_sequences"
 
 check "a web server that answers the old version for a few seconds after the switch is asked again: installed"
 restore_module
