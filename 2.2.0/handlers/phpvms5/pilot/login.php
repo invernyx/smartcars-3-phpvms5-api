@@ -37,13 +37,12 @@ if($result === array())
 }
 $result = $result[0];
 
-if(isSignInLimited($database, $result['pilotid']))
+if(!isSignInAttemptAllowed($database, $result['pilotid']))
 {
     refuse(429, 'Too many sign-in attempts, try again in a minute', 'too_many_attempts');
 }
 if(!hash_equals((string)$result['password'], md5($_POST['password'] . $result['salt'])))
 {
-    recordFailedSignIn($database, $result['pilotid']);
     error(401, 'The username or password was not correct');
 }
 clearFailedSignIns($database, $result['pilotid']);

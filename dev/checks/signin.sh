@@ -136,6 +136,26 @@ if [ "$(failure_count 7)" != 1 ]; then
     fail "expected 1 failure in the new window, got $(failure_count 7)"
 fi
 
+check "parallel wrong passwords never pass the limit"
+sql "INSERT INTO smartCARS3_LoginAttempts (pilotID, windowStart, failures) VALUES (6, UNIX_TIMESTAMP(), 9) ON DUPLICATE KEY UPDATE windowStart = UNIX_TIMESTAMP(), failures = 9"
+# Holding the table queues every request at its first statement on it, so they all go on together.
+"${MYSQL[@]}" -N -B -e "LOCK TABLES smartCARS3_LoginAttempts WRITE; SELECT SLEEP(3); UNLOCK TABLES;" > /dev/null &
+sleep 1
+for attempt in $(seq 1 12); do
+    curl -s -o /dev/null -w '%{http_code}\n' -X POST -H 'Content-Type: application/json' --data '{"password":"wrong"}' \
+        "$MODULE_URL/pilot/login?username=6" > "/tmp/burst-$attempt" &
+done
+wait
+wrong_answers=$(cat /tmp/burst-* | grep -c '^401$')
+limited_answers=$(cat /tmp/burst-* | grep -c '^429$')
+rm -f /tmp/burst-*
+if [ "$wrong_answers" -gt 1 ] || [ $((wrong_answers + limited_answers)) != 12 ]; then
+    fail "with 9 failures on record, $wrong_answers of 12 parallel attempts were let through and $limited_answers refused"
+fi
+login_request 6 password
+expect_status 429
+sql "DELETE FROM smartCARS3_LoginAttempts WHERE pilotID = 6"
+
 check "pilot/login and pilot/resume refuse a missing or malformed value with invalid_request"
 request POST 'pilot/login' '{"password":"password"}'
 expect_status 400
