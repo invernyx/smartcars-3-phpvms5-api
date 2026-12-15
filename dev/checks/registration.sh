@@ -352,6 +352,25 @@ expect_json .message 'Another registration from smartCARS is in progress, try ag
 wait "$holder"
 expect_pilot_count "$SEED_PILOTS"
 
+check "a registration that waited for the lock rechecks the limits"
+reset_fixtures
+open_registration
+create_module_tables
+add_events created 29 10
+"${MYSQL[@]}" -N -B -e "SELECT GET_LOCK('$REGISTRATION_LOCK', 0); SELECT SLEEP(4);" > /dev/null &
+sleep 1
+waiting_body=$(jq -nc '{email: "active@example.com", name: "Active Pilot"}')
+sign_request register "$waiting_body"
+curl -s -o /tmp/waiting-registration-body -w '%{http_code}' -X POST -H 'Content-Type: application/json' \
+    "${SIGNED_HEADERS[@]/#/-H}" --data "$waiting_body" "$MODULE_URL/smartcars/register" > /tmp/waiting-registration-status &
+sleep 1
+add_events created 1 10
+wait
+STATUS=$(cat /tmp/waiting-registration-status)
+BODY=$(cat /tmp/waiting-registration-body)
+expect_refusal 429 too_many_registrations
+expect_sql "SELECT COUNT(*) FROM smartCARS3_RegistrationEvents WHERE kind = 'email_registered'" 0
+
 check "an address already used, in another case: email_registered, nothing written"
 reset_fixtures
 open_registration

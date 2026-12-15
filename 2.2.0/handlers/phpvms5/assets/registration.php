@@ -484,6 +484,10 @@ function afterFailedInsert(Database $database, $email, $failure)
 function registerPilot(Database $database, array $input, array $placement)
 {
     try {
+        // Checked again under the lock: requests that waited for it all passed the check before it.
+        if (isRegistrationLimitReached($database)) {
+            return tooManyRegistrations();
+        }
         if (isEmailRegistered($database, $input[REGISTRATION_KEY_EMAIL])) {
             return emailRegistered($database);
         }
