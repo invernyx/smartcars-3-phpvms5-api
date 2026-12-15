@@ -36,6 +36,10 @@ fi
 
 # The module checks a release with token_get_all before it switches to it, which only parses: php -l also
 # compiles, on the oldest and the newest PHP the checks run on, in the images the dev site is built from.
+if ! docker info > /dev/null 2>&1; then
+    echo "Refusing to build: Docker is not available (docker info failed), and the release is checked with php -l in Docker" >&2
+    exit 1
+fi
 for php_version in 7.0 7.4; do
     if ! lint_output=$(git archive --format=tar HEAD -- "${paths[@]}" | docker run --rm -i --quiet "php:$php_version-apache" sh -c '
         mkdir /release && tar -x -C /release && cd /release || exit 2
