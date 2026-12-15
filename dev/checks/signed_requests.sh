@@ -2,7 +2,6 @@ SIGNED_ROUTE=smartcars/token/revoke
 BODY_MARKER=sct_BodyMarkerThatNoLogLineMayHold0123456789abc
 REVOKE_BODY="{\"token\":\"$BODY_MARKER\"}"
 REFUSED_LOG='smartCARS: signed request refused: '
-NOW=$(date +%s)
 
 send_signed() {
     request POST "$SIGNED_ROUTE" "${1:-$REVOKE_BODY}" "" "${SIGNED_HEADERS[@]}"
@@ -89,7 +88,7 @@ for round in 1 2 3 4 5; do
 done
 
 check "an expiry more than 60 s past is refused: expired"
-sign_request revoke "$REVOKE_BODY" "expires=$((NOW - 120))"
+sign_request revoke "$REVOKE_BODY" "expires=$(($(date +%s) - 120))"
 send_signed
 expect_signature_refused expired
 if [ "$(nonce_count "$SIGNED_NONCE")" != 0 ]; then
@@ -97,12 +96,12 @@ if [ "$(nonce_count "$SIGNED_NONCE")" != 0 ]; then
 fi
 
 check "an expiry more than 360 s ahead is refused: expired"
-sign_request revoke "$REVOKE_BODY" "expires=$((NOW + 480))"
+sign_request revoke "$REVOKE_BODY" "expires=$(($(date +%s) + 480))"
 send_signed
 expect_signature_refused expired
 
 check "an expiry 30 s past is still accepted"
-sign_request revoke "$REVOKE_BODY" "expires=$((NOW - 30))"
+sign_request revoke "$REVOKE_BODY" "expires=$(($(date +%s) - 30))"
 send_signed
 expect_status 204
 
@@ -175,10 +174,10 @@ expect_signature_refused headers
 sign_request revoke "$REVOKE_BODY" "nonce=0123456789abcdef0123456789abcdef0"
 send_signed
 expect_signature_refused headers
-sign_request revoke "$REVOKE_BODY" "expires=${NOW}a"
+sign_request revoke "$REVOKE_BODY" "expires=$(date +%s)a"
 send_signed
 expect_signature_refused headers
-sign_request revoke "$REVOKE_BODY" "expires=-$NOW"
+sign_request revoke "$REVOKE_BODY" "expires=-$(date +%s)"
 send_signed
 expect_signature_refused headers
 
@@ -269,7 +268,8 @@ expect_status 204
 clear_module_config
 
 check "the nonces whose time passed more than 60 s ago are deleted when a request is accepted, the others kept"
-sql "INSERT INTO smartCARS3_SignedNonces (nonce, keepUntil) VALUES ('00000000000000000000000000000001', $((NOW - 600))), ('00000000000000000000000000000002', $((NOW + 300))), ('00000000000000000000000000000003', $((NOW - 5)))"
+now=$(date +%s)
+sql "INSERT INTO smartCARS3_SignedNonces (nonce, keepUntil) VALUES ('00000000000000000000000000000001', $((now - 600))), ('00000000000000000000000000000002', $((now + 300))), ('00000000000000000000000000000003', $((now - 5)))"
 sign_request revoke "$REVOKE_BODY" "key=stranger"
 send_signed
 expect_status 401
@@ -288,6 +288,15 @@ fi
 if [ "$(nonce_count 00000000000000000000000000000003)" != 1 ]; then
     fail "a nonce whose time passed less than 60 s ago was deleted"
 fi
+
+check "a nonce stored after its expiry plus skew is refused"
+accepted_at=$(($(date +%s) - 200))
+MODULE_URL="${SIGNER_URL%/*}" request GET "nonce-check.php?v=2.2.0&nonce=000000000000000000000000000000a1&acceptedAt=$accepted_at"
+expect_status 200
+expect_json .isStored false
+MODULE_URL="${SIGNER_URL%/*}" request GET "nonce-check.php?v=2.2.0&nonce=000000000000000000000000000000a2&acceptedAt=$(date +%s)"
+expect_status 200
+expect_json .isStored true
 
 check "a signed route answers 405 to any method but POST, before the signature"
 sign_request revoke "$REVOKE_BODY"

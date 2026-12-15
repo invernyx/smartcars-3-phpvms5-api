@@ -304,7 +304,9 @@ function recordSignedNonce(Database $database, $nonce, $keepUntil, $now)
         $stored = $e;
     }
     if ($stored === true) {
-        return true;
+        // A request held up past the time the cleanup deletes its nonce at could have found a copy's nonce
+        // already deleted; the row stays, for the cleanup.
+        return time() <= $keepUntil + SIGNED_REQUEST_MAX_CLOCK_SKEW_SEC;
     }
     $isDuplicate = $stored instanceof PDOException && strpos((string) $stored->getCode(), SIGNED_REQUEST_DUPLICATE_SQLSTATE_CLASS) === 0;
     if (!$isDuplicate) {
