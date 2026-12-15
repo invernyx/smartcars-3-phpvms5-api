@@ -91,6 +91,25 @@ request GET 'flights/search?maximumFlightTime=1.25' "" "$pilot1"
 expect_status 200
 expect_ids 5,2,1
 
+check "flight-time filters compare the flight time as sent, in hours rounded to 2 decimals"
+sql "INSERT INTO phpvms_schedules (id, code, flightnum, depicao, arricao, route, route_details, aircraft, flightlevel, distance, deptime, arrtime, flighttime, daysofweek, price, flighttype, notes, enabled) VALUES
+    (20, 'VMS', '261', 'KDCA', 'KBOS', '', '', '1', '20000', 347, '08:00', '09:01', 1.01, '0123456', 100, 'P', '', 1),
+    (21, 'VMS', '262', 'KDCA', 'KBOS', '', '', '1', '20000', 347, '10:00', '11:02', 1.02, '0123456', 100, 'P', '', 1)"
+request GET 'flights/search?departureAirport=KDCA&arrivalAirport=KBOS' "" "$pilot1"
+expect_json 'map(.flightTime | tostring) | join(",")' '1.02,1.03'
+request GET 'flights/search?departureAirport=KDCA&maximumFlightTime=1.01' "" "$pilot1"
+expect_status 200
+expect_json length 0
+request GET 'flights/search?departureAirport=KDCA&maximumFlightTime=1.02' "" "$pilot1"
+expect_ids 20
+request GET 'flights/search?departureAirport=KDCA&maximumFlightTime=1.03' "" "$pilot1"
+expect_ids 20,21
+request GET 'flights/search?departureAirport=KDCA&minimumFlightTime=1.03' "" "$pilot1"
+expect_ids 7,21
+request GET 'flights/search?departureAirport=KDCA&minimumFlightTime=1.04' "" "$pilot1"
+expect_ids 7
+sql 'DELETE FROM phpvms_schedules WHERE id IN (20, 21)'
+
 check "the aircraft filter matches schedules flown by the same aircraft name"
 sql "INSERT INTO phpvms_aircraft (id, icao, name, fullname, registration, downloadlink, imagelink, \`range\`, weight, cruise, maxpax, maxcargo, minrank, ranklevel, enabled) VALUES (4, 'B738', 'B737-800', 'Boeing 737-800', 'N739VM', '', '', '3000', '174200', '450', 162, 5000, 0, 0, 1)"
 request GET 'flights/search?aircraft=4' "" "$pilot1"
@@ -311,3 +330,23 @@ expect_status 200
 expect_ids 19
 sql 'DELETE FROM phpvms_schedules WHERE id IN (18, 19)'
 sql 'DELETE FROM phpvms_airports WHERE id = 6'
+
+check "paging continues across a schedule whose airport code is not ASCII"
+sql "INSERT INTO phpvms_schedules (id, code, flightnum, depicao, arricao, route, route_details, aircraft, flightlevel, distance, deptime, arrtime, flighttime, daysofweek, price, flighttype, notes, enabled) VALUES
+    (22, 'VMS', '771', CHAR(201, 65, 66, 67 USING latin1), 'KBOS', '', '', '1', '10000', 90, '08:00', '09:00', 1.00, '0123456', 100, 'P', '', 1),
+    (23, 'VMS', '772', CHAR(201, 65, 66, 67 USING latin1), 'KBOS', '', '', '1', '10000', 90, '10:00', '11:00', 1.00, '0123456', 100, 'P', '', 1)"
+request GET 'flights/search?callsign=VMS77&limit=1' "" "$pilot1"
+expect_status 200
+expect_ids 22
+expect_json '.[0].departureAirport' "$(printf '\xc3\x89ABC')"
+cursor=$(response_header X-SmartCARS-Next-Cursor)
+request GET "flights/search?callsign=VMS77&limit=1&cursor=$cursor" "" "$pilot1"
+expect_status 200
+expect_ids 23
+sql 'DELETE FROM phpvms_schedules WHERE id IN (22, 23)'
+request GET "flights/search?cursor=$(base64url "$(printf '{"k":1,"d":"\xc4\x80ABC","a":"KBOS","i":"1"}')")" "" "$pilot1"
+expect_status 400
+expect_json .message 'Invalid cursor'
+request GET "flights/search?cursor=$(base64url '{"k":1,"d":"KJFKX","a":"KBOS","i":"1"}')" "" "$pilot1"
+expect_status 400
+expect_json .message 'Invalid cursor'

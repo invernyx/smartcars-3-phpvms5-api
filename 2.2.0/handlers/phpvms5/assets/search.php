@@ -9,8 +9,9 @@ define('TOTAL_FLIGHTS_HEADER', 'X-SmartCARS-Total-Flights');
 define('TOTAL_ROUTES_HEADER', 'X-SmartCARS-Total-Routes');
 define('NEXT_CURSOR_HEADER', 'X-SmartCARS-Next-Cursor');
 define('INVALID_CURSOR_MESSAGE', 'Invalid cursor');
-// phpVMS 5 schedule airports are free text (varchar(4), empty allowed); printable ASCII keeps out what a utf8 connection cannot compare with the latin1 columns.
-define('CURSOR_AIRPORT_PATTERN', '/^[\x20-\x7E]{0,5}$/');
+// phpVMS 5 schedule airports are free text (varchar(4), empty allowed) in a latin1 column, which MySQL reads as
+// cp1252: a cursor airport is anything that column can hold, so a cursor the module wrote always reads back.
+define('CURSOR_AIRPORT_PATTERN', '/^[\x{00}-\x{7F}\x{81}\x{8D}\x{8F}\x{90}\x{9D}\x{A0}-\x{FF}\x{152}\x{153}\x{160}\x{161}\x{178}\x{17D}\x{17E}\x{192}\x{2C6}\x{2DC}\x{2013}\x{2014}\x{2018}-\x{201A}\x{201C}-\x{201E}\x{2020}-\x{2022}\x{2026}\x{2030}\x{2039}\x{203A}\x{20AC}\x{2122}]{0,4}\z/u');
 define('AIRPORT_CODE_PATTERN', '/^[\x20-\x7E]{1,5}$/');
 // Each batch re-sorts the filtered schedules, so batches are large enough that a typical timetable is one or two reads.
 define('PER_ARRIVAL_CANDIDATE_BATCH', 2000);
@@ -108,19 +109,19 @@ function isSearchValueGiven(array $source, $name)
 function addRangeConditions(array &$filter, array $source)
 {
     $distanceSql = scheduleDistanceNmSql();
-    $minutesSql = flightTimeMinutesSql('s.flighttime');
+    // The flight time as sent (scheduleFlightOutput), so a bound of the time shown matches that schedule.
+    $hoursSql = 'ROUND(' . flightTimeMinutesSql('s.flighttime') . ' / 60, 2)';
     $ranges = array(
-        'minimumDistance' => array($distanceSql, '>=', false),
-        'maximumDistance' => array($distanceSql, '<=', false),
-        'minimumFlightTime' => array($minutesSql, '>=', true),
-        'maximumFlightTime' => array($minutesSql, '<=', true),
+        'minimumDistance' => array($distanceSql, '>='),
+        'maximumDistance' => array($distanceSql, '<='),
+        'minimumFlightTime' => array($hoursSql, '>='),
+        'maximumFlightTime' => array($hoursSql, '<='),
     );
     foreach ($ranges as $name => $range) {
         if (!isSearchValueGiven($source, $name))
             continue;
         assertData($source, array($name => 'float'));
-        $value = $range[2] ? (int) round(floatval($source[$name]) * 60) : floatval($source[$name]);
-        addScheduleCondition($filter, $range[0] . ' ' . $range[1] . ' ?', array($value));
+        addScheduleCondition($filter, $range[0] . ' ' . $range[1] . ' ?', array(floatval($source[$name])));
     }
 }
 
