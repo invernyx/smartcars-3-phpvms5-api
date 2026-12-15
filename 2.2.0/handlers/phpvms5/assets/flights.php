@@ -35,13 +35,8 @@ function createFlight(Database $database, array $fields)
         $row[$name] = isset($fields[$name]) ? (string) $fields[$name] : null;
     foreach (array('aircraftID', 'cruise') as $name)
         $row[$name] = isset($fields[$name]) ? intval($fields[$name]) : null;
-    // Database prepares outside its try, so a statement the server rejects throws instead of answering null.
-    try {
-        if ($database->insert('smartCARS3_Flights', $row) === true)
-            return $row['uuid'];
-    } catch (Exception $e) {
-        error_log('smartCARS: writing a flight row failed: ' . $e->getMessage());
-    }
+    if ($database->insert('smartCARS3_Flights', $row) === true)
+        return $row['uuid'];
     error_log('smartCARS: the flight row for pilot ' . $row['pilotID'] . ' could not be written');
     return false;
 }
@@ -50,12 +45,7 @@ function findFlight(Database $database, $pilotId, $uuid)
 {
     if (!isTrackingId($uuid))
         return null;
-    try {
-        $rows = $database->fetch('SELECT * FROM smartCARS3_Flights WHERE uuid = ? AND pilotID = ?', array($uuid, $pilotId));
-    } catch (Exception $e) {
-        error_log('smartCARS: reading a flight row failed: ' . $e->getMessage());
-        $rows = null;
-    }
+    $rows = $database->fetch('SELECT * FROM smartCARS3_Flights WHERE uuid = ? AND pilotID = ?', array($uuid, $pilotId));
     if ($rows === null) {
         error_log('smartCARS: the flight row of pilot ' . intval($pilotId) . ' could not be read');
         return false;
@@ -142,13 +132,7 @@ function lockedRequestedRow(Database $database, $pilotId, array $resolved)
 
 function readRows(Database $database, $query, array $parameters)
 {
-    // Database prepares outside its try, so a statement the server rejects throws instead of answering null.
-    try {
-        $rows = $database->fetch($query, $parameters);
-    } catch (Exception $e) {
-        error_log('smartCARS: ' . $query . ' failed: ' . $e->getMessage());
-        return null;
-    }
+    $rows = $database->fetch($query, $parameters);
     if ($rows === null)
         error_log('smartCARS: ' . $query . ' failed');
     return $rows;

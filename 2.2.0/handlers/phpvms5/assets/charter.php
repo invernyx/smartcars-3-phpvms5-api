@@ -44,9 +44,7 @@ function charterFlightNumber(Database $database, $number, $isWholeNumberKept = f
 // Answers the new schedule's id, or false.
 function insertCharterSchedule(Database $database, array $schedule)
 {
-    // Database prepares outside its try, so a statement the server rejects throws instead of answering null.
-    try {
-        $isInserted = $database->execute('INSERT INTO ' . dbPrefix . 'schedules
+    $isInserted = $database->execute('INSERT INTO ' . dbPrefix . 'schedules
 (code,
 flightnum,
 depicao,
@@ -65,11 +63,9 @@ timesflown,
 notes,
 enabled) VALUES
 (:code, :number, :dep, :arr, :route, "", :aircraft, :level, :distance, :deptime, :arrtime, :flighttime, :price, :type, 0, :notes, 0)',
-        $schedule);
-    } catch (Exception $e) {
-        error_log('smartCARS: writing a charter schedule failed: ' . $e->getMessage());
-        return false;
-    }
+    $schedule);
+    if ($isInserted instanceof Exception)
+        error_log('smartCARS: writing a charter schedule failed: ' . $isInserted->getMessage());
     if($isInserted !== true)
         return false;
     return intval($database->getLastInsertID('id'));

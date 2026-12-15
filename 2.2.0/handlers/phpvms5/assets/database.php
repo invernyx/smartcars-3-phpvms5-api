@@ -20,8 +20,8 @@ class Database {
         // $userQuery - The PDO query that will be ran to the database. If parsing user data, use question mark as the user fields, and pass their data through the $data variable
         // $data - The user data that will be parsed through PDO. This is an empty array by default.
         if ($this->connection != null ) {
-            $query = $this->connection->prepare($userQuery);
             try {
+                $query = $this->connection->prepare($userQuery);
                 $query->execute($data);
             } catch (Exception $e ) {
                 return $e;
@@ -37,9 +37,9 @@ class Database {
         // $userQuery - The PDO query that will be ran to the database. If parsing user data, use question mark as the user fields, and pass their data through the $data variable
         // $data - The user data that will be parsed through PDO. This is an empty array by default.
         if ($this->connection != null ) {
-            $query = $this->connection->prepare($userQuery);
             $results = array();
             try {
+                $query = $this->connection->prepare($userQuery);
                 if ($query->execute($array))
                 {
                     while ($row = $query->fetch(PDO::FETCH_ASSOC)) {
@@ -60,8 +60,8 @@ class Database {
         // $tbl - The name of the table
         // $vars - The variables and their type definitions
         if ($this->connection != null) {
-            $query = $this->connection->prepare('CREATE TABLE IF NOT EXISTS ' . $tbl . ' (' . $vars . ')');
             try {
+                $query = $this->connection->prepare('CREATE TABLE IF NOT EXISTS ' . $tbl . ' (' . $vars . ')');
                 $query->execute();
             } catch (Exception $e) {
                 return null;
@@ -76,8 +76,8 @@ class Database {
         // deleteTable - Delete a table if it does exist
         // $tbl - The name of the table
         if ($this->connection != null) {
-            $query = $this->connection->prepare('DROP TABLE IF EXISTS ' . $tbl);
             try {
+                $query = $this->connection->prepare('DROP TABLE IF EXISTS ' . $tbl);
                 $query->execute();
             } catch (Exception $e) {
                 return null;
@@ -115,8 +115,8 @@ class Database {
                 $count++;
             }
             $sql .= ') ' . $extra;
-            $query = $this->connection->prepare($sql);
             try {
+                $query = $this->connection->prepare($sql);
                 $query->execute($newData);
             } catch (Exception $e) {
                 return null;
@@ -154,8 +154,8 @@ class Database {
                 $count++;
             }
             $sql .= ') ' . $extra;
-            $query = $this->connection->prepare($sql);
             try {
+                $query = $this->connection->prepare($sql);
                 $query->execute($newData);
             } catch (Exception $e) {
                 return null;
@@ -172,9 +172,9 @@ class Database {
         // $fields - The fields to be selected, '*' by default
         // $extra - Extra fields to add to the query
         if ($this->connection != null) {
-            $query = $this->connection->prepare('SELECT ' . $fields . ' FROM ' . $tbl . ' ' . $extra);
             $results = array();
             try {
+                $query = $this->connection->prepare('SELECT ' . $fields . ' FROM ' . $tbl . ' ' . $extra);
                 if ($query->execute())
                 {
                     while ($row = $query->fetch(PDO::FETCH_ASSOC)) {

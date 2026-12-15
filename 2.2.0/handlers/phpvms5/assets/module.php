@@ -9,12 +9,7 @@ define('MODULE_SCHEMA_VERSION', 9);
 
 function runModuleStatement(Database $database, $statement, $parameters = array())
 {
-    // Database::execute prepares outside its try, so a statement the server rejects throws instead of answering an exception.
-    try {
-        $result = $database->execute($statement, $parameters);
-    } catch (Exception $e) {
-        $result = $e;
-    }
+    $result = $database->execute($statement, $parameters);
     if ($result instanceof Exception)
         error_log('smartCARS: ' . $statement . ' failed: ' . $result->getMessage());
     return $result === true;
@@ -53,12 +48,7 @@ function addModuleIndex(Database $database, $table, $index, $columns)
 
 function moduleSchemaVersion(Database $database)
 {
-    // Database::fetch prepares outside its try, so a missing table throws instead of answering null.
-    try {
-        $schema = $database->fetch('SELECT MAX(version) AS version FROM smartCARS3_Schema');
-    } catch (Exception $e) {
-        return 0;
-    }
+    $schema = $database->fetch('SELECT MAX(version) AS version FROM smartCARS3_Schema');
     if ($schema === null || $schema === array())
         return 0;
     return intval($schema[0]['version']);

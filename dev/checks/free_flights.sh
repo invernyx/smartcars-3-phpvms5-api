@@ -340,6 +340,8 @@ auto_increment_before=$(schedule_auto_increment)
 sql "RENAME TABLE phpvms_bids TO phpvms_bids_off"
 request POST flights/complete "$(free_complete_body "$uuid")" "$session"
 sql "RENAME TABLE phpvms_bids_off TO phpvms_bids"
+expect_status 500
+expect_json .message 'The flight could not be checked'
 [ "$(schedule_auto_increment)" -gt "$auto_increment_before" ] || fail "no temporary schedule was inserted before the filing failed"
 [ "$(sql "SELECT COUNT(*) FROM phpvms_pireps WHERE flightnum = '953'")" = 0 ] || fail "a PIREP was filed"
 [ "$(temporary_schedules)" = 0 ] || fail "a temporary schedule is left"

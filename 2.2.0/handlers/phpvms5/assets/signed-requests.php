@@ -290,19 +290,14 @@ function signedRequestRefusal(array $headers, $body, $purpose, $canonicalScriptU
  */
 function recordSignedNonce(Database $database, $nonce, $keepUntil, $now)
 {
-    try {
-        // A nonce whose time passed belongs to a request the expiry check refuses. The margin keeps it for
-        // another host on the same database whose clock runs behind and would still accept that request.
-        $deleted = $database->execute('DELETE FROM ' . SIGNED_REQUEST_NONCE_TABLE . ' WHERE keepUntil < ?', array($now - SIGNED_REQUEST_MAX_CLOCK_SKEW_SEC));
-        if ($deleted !== true) {
-            // The class only: a database exception's message can carry the statement and its values.
-            error_log('smartCARS: the signed request nonces whose time passed could not be deleted' . (is_object($deleted) ? ': ' . get_class($deleted) : ''));
-        }
-        $stored = $database->execute('INSERT INTO ' . SIGNED_REQUEST_NONCE_TABLE . ' (nonce, keepUntil) VALUES (?, ?)', array($nonce, $keepUntil));
-    } catch (Throwable $e) {
-        // Database::execute prepares outside its try, so a statement the server rejects is thrown.
-        $stored = $e;
+    // A nonce whose time passed belongs to a request the expiry check refuses. The margin keeps it for
+    // another host on the same database whose clock runs behind and would still accept that request.
+    $deleted = $database->execute('DELETE FROM ' . SIGNED_REQUEST_NONCE_TABLE . ' WHERE keepUntil < ?', array($now - SIGNED_REQUEST_MAX_CLOCK_SKEW_SEC));
+    if ($deleted !== true) {
+        // The class only: a database exception's message can carry the statement and its values.
+        error_log('smartCARS: the signed request nonces whose time passed could not be deleted' . (is_object($deleted) ? ': ' . get_class($deleted) : ''));
     }
+    $stored = $database->execute('INSERT INTO ' . SIGNED_REQUEST_NONCE_TABLE . ' (nonce, keepUntil) VALUES (?, ?)', array($nonce, $keepUntil));
     if ($stored === true) {
         // A request held up past the time the cleanup deletes its nonce at could have found a copy's nonce
         // already deleted; the row stays, for the cleanup.

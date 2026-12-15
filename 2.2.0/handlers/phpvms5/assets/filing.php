@@ -57,12 +57,10 @@ function otherBidsOnFlight(Database $database, $pilotId, $bidId, $code, $flightN
 
 function fetchAfterFiling(Database $database, $query, $parameters)
 {
-    try {
-        return $database->fetch($query, $parameters);
-    } catch (Exception $e) {
-        error_log('smartCARS: ' . $query . ' failed: ' . $e->getMessage());
-        return null;
-    }
+    $rows = $database->fetch($query, $parameters);
+    if ($rows === null)
+        error_log('smartCARS: ' . $query . ' failed');
+    return $rows;
 }
 
 function restoreRemovedBids(Database $database, array $bids, $code, $flightNumber, $pirepId)
