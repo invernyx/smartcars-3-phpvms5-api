@@ -531,7 +531,7 @@ run_update "v$NEXT"
 expect_result "$NEXT" installed
 [ "$(fake_github_hits health)" = 1 ] || fail "the health check went $(fake_github_hits health) times through the redirect"
 
-check "a health redirect from https to http is refused, and so is one to another port; http to https on its default port is followed"
+check "a health redirect from https to http is refused, at any hop, and so is one to another port; http to https on its default port is followed"
 restore_module
 answer=$(curl -s "$SOURCE_CHECK_URL?v=$CURRENT&release=$NEXT&dev=1")
 https_origin=https://web/smartcars/api/phpvms5/
@@ -540,6 +540,10 @@ health_allowed=$(printf '%s' "$answer" | jq -r '.healthAllowed | to_entries | ma
 expected_health_allowed="$https_origin https://web/elsewhere/,$https_origin https://web:443/elsewhere/,$http_origin https://web/elsewhere/,$http_origin https://web:443/elsewhere/,$http_origin http://web/elsewhere/"
 [ "$health_allowed" = "$expected_health_allowed" ] || fail "health redirects allowed: $health_allowed"
 [ "$(printf '%s' "$answer" | jq -r '.healthAllowed | length')" = 12 ] || fail "the source check answered: $answer"
+health_hops_allowed=$(printf '%s' "$answer" | jq -r '.healthHopAllowed | to_entries | map(select(.value)) | map(.key) | join(",")')
+expected_health_hops_allowed="$http_origin http://web/x/ http://web/elsewhere/,$http_origin https://web/x/ https://web/elsewhere/,$https_origin https://web/x/ https://web:443/elsewhere/"
+[ "$health_hops_allowed" = "$expected_health_hops_allowed" ] || fail "health redirect hops allowed (origin, previous hop, target): $health_hops_allowed"
+[ "$(printf '%s' "$answer" | jq -r '.healthHopAllowed | length')" = 4 ] || fail "the source check answered: $answer"
 
 check "a web server that answers the old version for a few seconds after the switch is asked again: installed"
 restore_module

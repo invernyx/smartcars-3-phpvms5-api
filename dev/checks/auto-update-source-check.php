@@ -113,8 +113,18 @@ $healthTargets = array('https://web/elsewhere/', 'https://web:443/elsewhere/', '
 $healthAllowed = array();
 foreach ($healthOrigins as $origin) {
     foreach ($healthTargets as $target) {
-        $healthAllowed[$origin . ' ' . $target] = isAutoUpdateHealthRedirectAllowed($origin, $target);
+        $healthAllowed[$origin . ' ' . $target] = isAutoUpdateHealthRedirectAllowed($origin, $origin, $target);
     }
+}
+$healthHops = array(
+    array('http://web/smartcars/api/phpvms5/', 'https://web/x/', 'http://web/elsewhere/'),
+    array('http://web/smartcars/api/phpvms5/', 'http://web/x/', 'http://web/elsewhere/'),
+    array('http://web/smartcars/api/phpvms5/', 'https://web/x/', 'https://web/elsewhere/'),
+    array('https://web/smartcars/api/phpvms5/', 'https://web/x/', 'https://web:443/elsewhere/'),
+);
+$healthHopAllowed = array();
+foreach ($healthHops as $hop) {
+    $healthHopAllowed[implode(' ', $hop)] = isAutoUpdateHealthRedirectAllowed($hop[0], $hop[1], $hop[2]);
 }
 
 $fetches = array();
@@ -138,4 +148,4 @@ $clients = array(
     'this PHP' => autoUpdateHttpClient(),
 );
 
-echo json_encode(array('releaseUrl' => autoUpdateReleaseUrl(), 'allowed' => $allowed, 'assetAllowed' => $assetAllowed, 'healthAllowed' => $healthAllowed, 'fetches' => $fetches, 'clients' => $clients));
+echo json_encode(array('releaseUrl' => autoUpdateReleaseUrl(), 'allowed' => $allowed, 'assetAllowed' => $assetAllowed, 'healthAllowed' => $healthAllowed, 'healthHopAllowed' => $healthHopAllowed, 'fetches' => $fetches, 'clients' => $clients));

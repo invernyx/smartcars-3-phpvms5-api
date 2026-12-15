@@ -654,12 +654,17 @@ function autoUpdateHealthUrl()
     return autoUpdateUrlParts($url) === null ? null : $url;
 }
 
-// The same host, and never from https down to http: the check would no longer reach the site over verified TLS.
-function isAutoUpdateHealthRedirectAllowed($healthUrl, $url)
+// The same host, and never from https down to http, at any hop: the check would no longer reach the site over
+// verified TLS.
+function isAutoUpdateHealthRedirectAllowed($healthUrl, $previousUrl, $url)
 {
     $origin = autoUpdateUrlParts($healthUrl);
+    $previous = autoUpdateUrlParts($previousUrl);
     $parts = autoUpdateUrlParts($url);
-    if ($origin === null || $parts === null || $parts['host'] !== $origin['host']) {
+    if ($origin === null || $previous === null || $parts === null || $parts['host'] !== $origin['host']) {
+        return false;
+    }
+    if ($previous['scheme'] === 'https' && $parts['scheme'] !== 'https') {
         return false;
     }
     if ($parts['scheme'] === $origin['scheme']) {
@@ -670,8 +675,13 @@ function isAutoUpdateHealthRedirectAllowed($healthUrl, $url)
 
 function autoUpdateHealthAnswer($healthUrl)
 {
-    $isAllowed = function ($url) use ($healthUrl) {
-        return isAutoUpdateHealthRedirectAllowed($healthUrl, $url);
+    $previousUrl = $healthUrl;
+    $isAllowed = function ($url) use ($healthUrl, &$previousUrl) {
+        if (!isAutoUpdateHealthRedirectAllowed($healthUrl, $previousUrl, $url)) {
+            return false;
+        }
+        $previousUrl = $url;
+        return true;
     };
     try {
         $answer = autoUpdateHttpGet($healthUrl, 'application/json', AUTO_UPDATE_HEALTH_TIMEOUT_SEC, AUTO_UPDATE_MAX_JSON_BYTES, null, $isAllowed, AUTO_UPDATE_MAX_HEALTH_REDIRECTS, null, array(AUTO_UPDATE_HEALTH_CHECK_HEADER));

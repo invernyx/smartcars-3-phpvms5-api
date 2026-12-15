@@ -352,7 +352,7 @@ Without one of them the capability is not listed, so the smartCARS servers do no
 
 ### The health check
 
-The module requests its own script URL (the `scriptUrl` setting, else the URL it derives, see "The script URL") from the server itself, with the header `X-SmartCARS-Health-Check: 1` (which `api.php` always answers with the installed version, see "Limits") and TLS verified, within 10 seconds, following at most 3 redirects, each to the same host with the same scheme and port, or from `http` to `https` on port 443 (never from `https` to `http`); the path may change. It fails, and every release is rolled back with the cause in the result, when:
+The module requests its own script URL (the `scriptUrl` setting, else the URL it derives, see "The script URL") from the server itself, with the header `X-SmartCARS-Health-Check: 1` (which `api.php` always answers with the installed version, see "Limits") and TLS verified, within 10 seconds, following at most 3 redirects, each to the same host with the same scheme and port, or from `http` to `https` on port 443 (never from `https` to `http`, at any hop: a redirect from an `https` address only goes to another `https` one); the path may change. It fails, and every release is rolled back with the cause in the result, when:
 
 - the server has no route to its own public address (some hosts' firewalls or address translation);
 - PHP cannot verify the site's own certificate (a self-signed one, or a certificate authority missing from PHP's bundle);
