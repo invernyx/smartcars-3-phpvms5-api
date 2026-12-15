@@ -209,6 +209,17 @@ sql() {
     "${MYSQL[@]}" -N -B -e "$1"
 }
 
+# Polls until QUERY answers 1, every 0.1 s for at most TRIES tries (50 by default); else fails the check with MESSAGE.
+wait_for_sql() {
+    local query="$1" message="$2" tries="${3:-50}" _
+    for _ in $(seq 1 "$tries"); do
+        [ "$(sql "$query")" = 1 ] && return 0
+        sleep 0.1
+    done
+    fail "$message"
+    return 1
+}
+
 drop_module_tables() {
     local tables
     tables=$(sql "SELECT GROUP_CONCAT(TABLE_NAME) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME LIKE 'smartCARS3\\_%'")

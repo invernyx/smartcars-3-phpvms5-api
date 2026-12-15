@@ -52,13 +52,19 @@ sql "DELETE FROM smartCARS3_FlightData WHERE pilotID = 1 AND pirepID = 1"
 
 SCHEMA_LOCK_SQL="CONCAT('smartcars_', LEFT(MD5(DATABASE()), 8), '_schema')"
 
+# Holds the schema lock on a connection of its own, released by KILL $lock_holder_id; the holder in its SLEEP and
+# owning the lock proves GET_LOCK answered 1.
 hold_schema_lock() {
-    "${MYSQL[@]}" -N -B -e "SELECT GET_LOCK($SCHEMA_LOCK_SQL, 0); SELECT SLEEP($1);" > /dev/null 2>&1 &
+    "${MYSQL[@]}" -N -B -e "SELECT GET_LOCK($SCHEMA_LOCK_SQL, 0); SELECT SLEEP(30);" > /dev/null 2>&1 &
     lock_holder=$!
-    for _ in $(seq 1 50); do
-        [ "$(sql "SELECT IS_USED_LOCK($SCHEMA_LOCK_SQL) IS NOT NULL")" = 1 ] && break
-        sleep 0.1
-    done
+    lock_holder_id=
+    wait_for_sql "SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE ID = IS_USED_LOCK($SCHEMA_LOCK_SQL) AND INFO LIKE 'SELECT SLEEP(%'" "the helper never held the schema lock" || return 1
+    lock_holder_id=$(sql "SELECT IS_USED_LOCK($SCHEMA_LOCK_SQL)")
+}
+
+release_schema_lock() {
+    [ -n "$lock_holder_id" ] && sql "KILL $lock_holder_id"
+    wait "$lock_holder" 2> /dev/null
 }
 
 flight_data_types() {
@@ -69,12 +75,11 @@ check "A module request answers 503 at once and changes no table while another r
 session=$(login 1 password)
 sql "ALTER TABLE smartCARS3_FlightData MODIFY locations BLOB NOT NULL, MODIFY log BLOB NOT NULL"
 sql 'UPDATE smartCARS3_Schema SET version = 7'
-hold_schema_lock 15
+hold_schema_lock
 started=$(date +%s)
 request GET data/news "" "$session"
 waited=$(($(date +%s) - started))
-sql "KILL $(sql "SELECT IS_USED_LOCK($SCHEMA_LOCK_SQL)")"
-wait "$lock_holder" 2> /dev/null
+release_schema_lock
 expect_status 503
 expect_header Retry-After 30
 [ "$waited" -le 6 ] || fail "the 503 took $waited s"
@@ -88,21 +93,13 @@ check "A request that waited for the schema step reads the version again and ski
 session=$(login 1 password)
 sql "ALTER TABLE smartCARS3_FlightData MODIFY locations BLOB NOT NULL, MODIFY log BLOB NOT NULL"
 sql 'UPDATE smartCARS3_Schema SET version = 7'
-hold_schema_lock 2
+hold_schema_lock
 waiter_status=$(mktemp)
 curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $session" "$MODULE_URL/data/news" > "$waiter_status" &
 waiter=$!
-is_waiting=0
-for _ in $(seq 1 15); do
-    if [ "$(sql "SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE INFO LIKE 'SELECT GET_LOCK%' AND STATE = 'User lock'")" -ge 1 ]; then
-        is_waiting=1
-        break
-    fi
-    sleep 0.1
-done
-[ "$is_waiting" = 1 ] || fail "the request never waited on the schema lock"
+wait_for_sql "SELECT COUNT(*) >= 1 FROM information_schema.PROCESSLIST WHERE INFO LIKE 'SELECT GET_LOCK%' AND STATE = 'User lock'" "the request never waited on the schema lock" 25
 sql 'UPDATE smartCARS3_Schema SET version = 9'
-wait "$lock_holder"
+release_schema_lock
 wait "$waiter"
 [ "$(cat "$waiter_status")" = 200 ] || fail "the waiting request answered $(cat "$waiter_status")"
 rm -f "$waiter_status"

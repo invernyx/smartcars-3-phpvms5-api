@@ -357,17 +357,26 @@ reset_fixtures
 open_registration
 create_module_tables
 add_events created 29 10
-"${MYSQL[@]}" -N -B -e "SELECT GET_LOCK('$REGISTRATION_LOCK', 0); SELECT SLEEP(4);" > /dev/null &
-sleep 1
+"${MYSQL[@]}" -N -B -e "SELECT GET_LOCK('$REGISTRATION_LOCK', 0); SELECT SLEEP(30);" > /dev/null 2>&1 &
+registration_holder=$!
+registration_holder_id=
+if wait_for_sql "SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE ID = IS_USED_LOCK('$REGISTRATION_LOCK') AND INFO LIKE 'SELECT SLEEP(%'" "the helper never held the registration lock"; then
+    registration_holder_id=$(sql "SELECT IS_USED_LOCK('$REGISTRATION_LOCK')")
+fi
 waiting_body=$(jq -nc '{email: "active@example.com", name: "Active Pilot"}')
+waiting_dir=$(mktemp -d)
 sign_request register "$waiting_body"
-curl -s -o /tmp/waiting-registration-body -w '%{http_code}' -X POST -H 'Content-Type: application/json' \
-    "${SIGNED_HEADERS[@]/#/-H}" --data "$waiting_body" "$MODULE_URL/smartcars/register" > /tmp/waiting-registration-status &
-sleep 1
+curl -s -o "$waiting_dir/body" -w '%{http_code}' -X POST -H 'Content-Type: application/json' \
+    "${SIGNED_HEADERS[@]/#/-H}" --data "$waiting_body" "$MODULE_URL/smartcars/register" > "$waiting_dir/status" &
+waiting_registration=$!
+wait_for_sql "SELECT COUNT(*) >= 1 FROM information_schema.PROCESSLIST WHERE INFO LIKE 'SELECT GET_LOCK%' AND STATE = 'User lock'" "the registration never waited on the registration lock"
 add_events created 1 10
-wait
-STATUS=$(cat /tmp/waiting-registration-status)
-BODY=$(cat /tmp/waiting-registration-body)
+[ -n "$registration_holder_id" ] && sql "KILL $registration_holder_id"
+wait "$waiting_registration"
+wait "$registration_holder" 2> /dev/null
+STATUS=$(cat "$waiting_dir/status")
+BODY=$(cat "$waiting_dir/body")
+rm -rf "$waiting_dir"
 expect_refusal 429 too_many_registrations
 expect_sql "SELECT COUNT(*) FROM smartCARS3_RegistrationEvents WHERE kind = 'email_registered'" 0
 

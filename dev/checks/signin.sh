@@ -139,13 +139,20 @@ fi
 check "parallel wrong passwords never pass the limit"
 sql "INSERT INTO smartCARS3_LoginAttempts (pilotID, windowStart, failures) VALUES (6, UNIX_TIMESTAMP(), 9) ON DUPLICATE KEY UPDATE windowStart = UNIX_TIMESTAMP(), failures = 9"
 # Holding the table queues every request at its first statement on it, so they all go on together.
-"${MYSQL[@]}" -N -B -e "LOCK TABLES smartCARS3_LoginAttempts WRITE; SELECT SLEEP(3); UNLOCK TABLES;" > /dev/null &
-sleep 1
+"${MYSQL[@]}" -N -B -e "LOCK TABLES smartCARS3_LoginAttempts WRITE; SELECT SLEEP(30); UNLOCK TABLES;" > /dev/null 2>&1 &
+table_holder=$!
+table_holder_id=
+if wait_for_sql "SELECT COUNT(*) = 1 FROM information_schema.PROCESSLIST WHERE INFO LIKE 'SELECT SLEEP(30)%'" "the helper never locked smartCARS3_LoginAttempts"; then
+    table_holder_id=$(sql "SELECT ID FROM information_schema.PROCESSLIST WHERE INFO LIKE 'SELECT SLEEP(30)%'")
+fi
 burst_dir=$(mktemp -d)
 for attempt in $(seq 1 12); do
     curl -s -o /dev/null -w '%{http_code}\n' -X POST -H 'Content-Type: application/json' --data '{"password":"wrong"}' \
         "$MODULE_URL/pilot/login?username=6" > "$burst_dir/$attempt" &
 done
+wait_for_sql "SELECT COUNT(*) >= 12 FROM information_schema.PROCESSLIST WHERE STATE LIKE 'Waiting for table%' AND INFO LIKE '%smartCARS3_LoginAttempts%'" "not every sign-in waited on the locked table" 100
+# KILL QUERY ends the SLEEP, so the holder's UNLOCK TABLES lets the queued requests go on together.
+[ -n "$table_holder_id" ] && sql "KILL QUERY $table_holder_id"
 wait
 wrong_answers=$(cat "$burst_dir"/* | grep -c '^401$')
 limited_answers=$(cat "$burst_dir"/* | grep -c '^429$')
