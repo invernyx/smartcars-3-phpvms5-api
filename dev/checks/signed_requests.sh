@@ -289,14 +289,14 @@ if [ "$(nonce_count 00000000000000000000000000000003)" != 1 ]; then
     fail "a nonce whose time passed less than 60 s ago was deleted"
 fi
 
-check "a nonce stored after its expiry plus skew is refused"
+check "a nonce stored after its expiry plus skew is refused as late, not as a replay"
 accepted_at=$(($(date +%s) - 200))
 MODULE_URL="${SIGNER_URL%/*}" request GET "nonce-check.php?v=2.2.0&nonce=000000000000000000000000000000a1&acceptedAt=$accepted_at"
 expect_status 200
-expect_json .isStored false
+expect_json .result late
 MODULE_URL="${SIGNER_URL%/*}" request GET "nonce-check.php?v=2.2.0&nonce=000000000000000000000000000000a2&acceptedAt=$(date +%s)"
 expect_status 200
-expect_json .isStored true
+expect_json .result true
 
 check "a signed route answers 405 to any method but POST, before the signature"
 sign_request revoke "$REVOKE_BODY"

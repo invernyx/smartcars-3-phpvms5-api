@@ -21,6 +21,7 @@ define('SIGNED_REQUEST_REASON_KEY', 'key');
 define('SIGNED_REQUEST_REASON_EXPIRED', 'expired');
 define('SIGNED_REQUEST_REASON_SIGNATURE', 'signature');
 define('SIGNED_REQUEST_REASON_NONCE', 'nonce');
+define('SIGNED_REQUEST_REASON_LATE', 'late');
 define('SIGNED_REQUEST_NONCE_TABLE', 'smartCARS3_SignedNonces');
 define('SIGNED_REQUEST_DUPLICATE_SQLSTATE_CLASS', '23');
 define('AIRLINE_TEST_KEY_FILE', 'smartcars-airline-test-key.pem');
@@ -233,8 +234,9 @@ function signedRequestSignatureDer($signature)
  * Null when the request is accepted, else the first check that failed. $headers holds keyId, signature,
  * nonce and expires as the request sent them (null when absent); $purpose is the route's own and
  * $canonicalScriptUrl the site's own, neither read from the request. $recordNonce (nonce, keepUntil)
- * answers true only when it stored a nonce it had not seen: it runs last, so only a request that
- * verified uses a nonce up, and any other answer refuses the request.
+ * answers true only when it stored a nonce it had not seen, and 'late' when it stored it too late to
+ * trust: it runs last, so only a request that verified uses a nonce up, and any other answer refuses
+ * the request.
  */
 function signedRequestRefusal(array $headers, $body, $purpose, $canonicalScriptUrl, $now, callable $recordNonce, array $publicKeys)
 {
@@ -275,7 +277,11 @@ function signedRequestRefusal(array $headers, $body, $purpose, $canonicalScriptU
     }
 
     // Kept until the last second this request could still be accepted.
-    if ($recordNonce($nonce, intval($expires) + SIGNED_REQUEST_MAX_CLOCK_SKEW_SEC) !== true) {
+    $recorded = $recordNonce($nonce, intval($expires) + SIGNED_REQUEST_MAX_CLOCK_SKEW_SEC);
+    if ($recorded === SIGNED_REQUEST_REASON_LATE) {
+        return SIGNED_REQUEST_REASON_LATE;
+    }
+    if ($recorded !== true) {
         return SIGNED_REQUEST_REASON_NONCE;
     }
 
@@ -286,7 +292,8 @@ function signedRequestRefusal(array $headers, $body, $purpose, $canonicalScriptU
  * True only when the nonce was stored and had not been seen: the table's primary key decides, never a
  * read before the write, so of two copies of a request sent together one is refused. A nonce that
  * cannot be stored (the database is away) answers false like one seen before: a request is never
- * accepted without its nonce on record.
+ * accepted without its nonce on record. One stored too late answers 'late', so a slow host is not
+ * logged as a replay.
  */
 function recordSignedNonce(Database $database, $nonce, $keepUntil, $now)
 {
@@ -301,7 +308,7 @@ function recordSignedNonce(Database $database, $nonce, $keepUntil, $now)
     if ($stored === true) {
         // A request held up past the time the cleanup deletes its nonce at could have found a copy's nonce
         // already deleted; the row stays, for the cleanup.
-        return time() <= $keepUntil + SIGNED_REQUEST_MAX_CLOCK_SKEW_SEC;
+        return time() <= $keepUntil + SIGNED_REQUEST_MAX_CLOCK_SKEW_SEC ? true : SIGNED_REQUEST_REASON_LATE;
     }
     $isDuplicate = $stored instanceof PDOException && strpos((string) $stored->getCode(), SIGNED_REQUEST_DUPLICATE_SQLSTATE_CLASS) === 0;
     if (!$isDuplicate) {

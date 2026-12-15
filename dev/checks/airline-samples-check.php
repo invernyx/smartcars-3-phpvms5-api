@@ -73,6 +73,12 @@ foreach ($samples['cases'] as $case) {
     if (signedRequestRefusal($case['headers'], $case['body'], $case['purpose'], $siteUrl, $case['now'], $refusing, $keys) !== 'nonce') {
         $failures[] = $case['name'] . ': accepted without its nonce stored';
     }
+    $late = function () {
+        return 'late';
+    };
+    if (signedRequestRefusal($case['headers'], $case['body'], $case['purpose'], $siteUrl, $case['now'], $late, $keys) !== 'late') {
+        $failures[] = $case['name'] . ': a nonce stored too late is not refused as late';
+    }
 }
 
 echo json_encode(array(

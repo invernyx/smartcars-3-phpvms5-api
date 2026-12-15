@@ -18,4 +18,4 @@ require_once MODULE_DIR . '/' . $version . '/handlers/phpvms5/assets/signed-requ
 
 $database = new Database('phpvms', 'db', 'phpvms', 'phpvms');
 $keepUntil = $acceptedAt;
-echo json_encode(array('isStored' => recordSignedNonce($database, $nonce, $keepUntil, $acceptedAt)));
+echo json_encode(array('result' => recordSignedNonce($database, $nonce, $keepUntil, $acceptedAt)));
