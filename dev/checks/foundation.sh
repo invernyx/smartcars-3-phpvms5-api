@@ -55,7 +55,7 @@ sql 'DROP TABLE IF EXISTS smartCARS3_PirepData'
 sql 'UPDATE smartCARS3_Schema SET version = 3'
 request GET data/news "" "$session"
 expect_status 200
-[ "$(sql 'SELECT MAX(version) FROM smartCARS3_Schema')" = 8 ] || fail "smartCARS3_Schema does not hold 8"
+[ "$(sql 'SELECT MAX(version) FROM smartCARS3_Schema')" = 9 ] || fail "smartCARS3_Schema does not hold 9"
 [ "$(sql "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'smartCARS3_PirepData'")" = 1 ] || fail "smartCARS3_PirepData does not exist"
 [ "$(sql "SELECT GROUP_CONCAT(COLUMN_NAME ORDER BY ORDINAL_POSITION) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'smartCARS3_PirepData'")" = pirepID,pilotID,score,cruiseLevel,blockFuel,zfw,blockOffTime,blockOnTime,blockTime,passengers,cargo,network,simVersion,filedAt,trackingID,plannedArrival ] || fail "smartCARS3_PirepData does not have the expected columns"
 
@@ -72,7 +72,7 @@ table_options() {
 }
 
 expect_tables_at_current_schema() {
-    [ "$(sql 'SELECT MAX(version) FROM smartCARS3_Schema')" = 8 ] || fail "smartCARS3_Schema does not hold 8"
+    [ "$(sql 'SELECT MAX(version) FROM smartCARS3_Schema')" = 9 ] || fail "smartCARS3_Schema does not hold 9"
     local table
     for table in smartCARS3_Tokens smartCARS3_SignedNonces smartCARS3_RegistrationEvents smartCARS3_Housekeeping smartCARS3_AutoUpdate; do
         case "$(table_options "$table")" in
@@ -103,7 +103,7 @@ request GET /
 expect_status 200
 expect_tables_at_current_schema
 
-check "A module request moves a version 5 install to version 8 and keeps its data"
+check "A module request moves a version 5 install to version 9 and keeps its data"
 session=$(login 1 password)
 sql 'DROP TABLE IF EXISTS smartCARS3_Tokens, smartCARS3_SignedNonces, smartCARS3_RegistrationEvents, smartCARS3_Housekeeping, smartCARS3_AutoUpdate'
 sql 'UPDATE smartCARS3_Schema SET version = 5'

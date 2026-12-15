@@ -172,15 +172,18 @@ sql "UPDATE smartCARS3_Sessions SET expiry = 1 WHERE sessionID = SHA2('$session'
 request GET pilot/statistics "" "$session"
 expect_status 401
 
-check "pilot/resume of a raw 1.0.2 session row stores the new session hashed"
+check "pilot/resume of a raw 1.0.2 session row answers it back until it expires"
 raw_session="$SIGNIN_HEADER.$(signin_base64url '{"sub":7,"exp":9999999999}').rawsignature"
-sql "INSERT INTO smartCARS3_Sessions (pilotID, sessionID, expiry) VALUES (7, '$raw_session', 9999999999)"
+raw_expiry=$(($(date +%s) + 3600))
+sql "INSERT INTO smartCARS3_Sessions (pilotID, sessionID, expiry) VALUES (7, '$raw_session', $raw_expiry)"
+hashed_before=$(sql "SELECT COUNT(*) FROM smartCARS3_Sessions WHERE pilotID = 7 AND isHashed = 1")
 session_request resume "$raw_session"
 expect_status 200
 expect_json .dbID 7
-resumed=$(printf '%s' "$BODY" | jq -r '.session')
-if [ "$(sql "SELECT isHashed FROM smartCARS3_Sessions WHERE sessionID = SHA2('$resumed', 256)")" != 1 ]; then
-    fail "the resumed session has no hashed row"
+expect_json .session "$raw_session"
+expect_json .expiry "$raw_expiry"
+if [ "$(sql "SELECT COUNT(*) FROM smartCARS3_Sessions WHERE pilotID = 7 AND isHashed = 1")" != "$hashed_before" ]; then
+    fail "resume stored a new session for the raw row"
 fi
 
 check "pilot/resume refuses an unknown session"

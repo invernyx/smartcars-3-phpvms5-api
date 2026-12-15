@@ -41,7 +41,7 @@ session_lookup_index() {
     sql "SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'smartCARS3_Sessions' AND INDEX_NAME = 'sessionLookup' AND COLUMN_NAME = 'sessionID' AND SEQ_IN_INDEX = 1"
 }
 
-check "every module table exists after the first request, at schema version 8"
+check "every module table exists after the first request, at schema version 9"
 if [ "$(sql "SELECT CHARACTER_MAXIMUM_LENGTH FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'smartCARS3_Sessions' AND COLUMN_NAME = 'sessionID'")" != 191 ]; then
     fail "a new smartCARS3_Sessions.sessionID is not varchar(191)"
 fi
@@ -50,8 +50,8 @@ for table in Schema Sessions OngoingFlights FlightData BidAircraft LoginAttempts
         fail "smartCARS3_$table does not exist"
     fi
 done
-if [ "$(sql 'SELECT version FROM smartCARS3_Schema' 2>/dev/null)" != 8 ]; then
-    fail "smartCARS3_Schema does not hold version 8"
+if [ "$(sql 'SELECT version FROM smartCARS3_Schema' 2>/dev/null)" != 9 ]; then
+    fail "smartCARS3_Schema does not hold version 9"
 fi
 if [ "$(session_lookup_index)" != 1 ]; then
     fail "a new smartCARS3_Sessions has no sessionLookup index on sessionID"
@@ -65,8 +65,8 @@ sql "INSERT INTO smartCARS3_Sessions (pilotID, sessionID, expiry) VALUES (1, '$u
 request GET pilot/statistics "" "$upgraded_session"
 expect_status 200
 expect_json .pirepsFiled 1
-if [ "$(sql "SELECT CONCAT(isHashed, ':', IFNULL(saltFingerprint, 'null')) FROM smartCARS3_Sessions WHERE sessionID = '$upgraded_session'" 2>/dev/null)" != "0:null" ]; then
-    fail "the 1.0.2 row was not kept with isHashed 0 and no fingerprint"
+if [ "$(sql "SELECT CONCAT(s.isHashed, ':', s.saltFingerprint = SHA2(CONCAT('smartcars-session|', p.password, '|', p.salt), 256)) FROM smartCARS3_Sessions s JOIN phpvms_pilots p ON p.pilotid = s.pilotID WHERE s.sessionID = '$upgraded_session'" 2>/dev/null)" != "0:1" ]; then
+    fail "the 1.0.2 row was not kept with isHashed 0 and the pilot's salt fingerprint"
 fi
 if [ "$(sql "SELECT CHARACTER_MAXIMUM_LENGTH FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'smartCARS3_Sessions' AND COLUMN_NAME = 'sessionID'")" != 256 ]; then
     fail "an existing smartCARS3_Sessions.sessionID was resized"
@@ -74,6 +74,42 @@ fi
 if [ "$(session_lookup_index)" != 1 ]; then
     fail "an existing smartCARS3_Sessions gained no sessionLookup index on sessionID"
 fi
+
+check "a password change ends a 1.0.x session"
+upgraded_session_2="$RAW_HEADER.$(base64url '{"sub":7,"exp":9999999990}').upgradedtwo"
+drop_module_tables
+sql "CREATE TABLE smartCARS3_Sessions (pilotID int(11) NOT NULL, sessionID varchar(256) NOT NULL, expiry int(11) NOT NULL, PRIMARY KEY(pilotID, sessionID)) DEFAULT CHARSET=latin1"
+sql "INSERT INTO smartCARS3_Sessions (pilotID, sessionID, expiry) VALUES (7, '$upgraded_session_2', 9999999990)"
+request GET pilot/statistics "" "$upgraded_session_2"
+expect_status 200
+sql "UPDATE phpvms_pilots SET password = MD5(CONCAT('changed', salt)) WHERE pilotid = 7"
+request GET pilot/statistics "" "$upgraded_session_2"
+expect_status 401
+request POST pilot/resume "$(jq -nc --arg session "$upgraded_session_2" '{session: $session}')"
+expect_status 401
+if [ "$(sql "SELECT COUNT(*) FROM smartCARS3_Sessions WHERE pilotID = 7 AND isHashed = 1")" != 0 ]; then
+    fail "a session was issued from the ended 1.0.x session"
+fi
+reset_fixtures
+
+check "resume answers a 1.0.x session with its original expiry and it cannot be exchanged"
+upgraded_session_3="$RAW_HEADER.$(base64url '{"sub":7,"exp":9999999980}').upgradedthree"
+drop_module_tables
+sql "CREATE TABLE smartCARS3_Sessions (pilotID int(11) NOT NULL, sessionID varchar(256) NOT NULL, expiry int(11) NOT NULL, PRIMARY KEY(pilotID, sessionID)) DEFAULT CHARSET=latin1"
+upgraded_expiry=$(($(date +%s) + 3600))
+sql "INSERT INTO smartCARS3_Sessions (pilotID, sessionID, expiry) VALUES (7, '$upgraded_session_3', $upgraded_expiry)"
+request POST pilot/resume "$(jq -nc --arg session "$upgraded_session_3" '{session: $session}')"
+expect_status 200
+expect_json .dbID 7
+expect_json .session "$upgraded_session_3"
+expect_json .expiry "$upgraded_expiry"
+if [ "$(sql "SELECT COUNT(*) FROM smartCARS3_Sessions WHERE pilotID = 7 AND isHashed = 1")" != 0 ]; then
+    fail "resume stored a new session for the 1.0.x session"
+fi
+sign_request exchange "$(jq -nc --arg apiKey "$upgraded_session_3" '{apiKey: $apiKey}')"
+request POST smartcars/token/exchange "$(jq -nc --arg apiKey "$upgraded_session_3" '{apiKey: $apiKey}')" "" "${SIGNED_HEADERS[@]}"
+expect_status 401
+expect_json .code invalid_token
 
 check "a request without an Authorization header is refused"
 request GET pilot/statistics
@@ -120,6 +156,12 @@ request POST pilot/resume "$(jq -nc --arg session "$session" '{session: $session
 expect_status 200
 expect_json .dbID 1
 resumed=$(printf '%s' "$BODY" | jq -r '.session')
+if [ "$resumed" = "$session" ]; then
+    fail "resume answered the session it was sent"
+fi
+if [ "$(sql "SELECT isHashed FROM smartCARS3_Sessions WHERE sessionID = SHA2('$resumed', 256)")" != 1 ]; then
+    fail "the resumed session has no hashed row"
+fi
 request GET pilot/statistics "" "$resumed"
 expect_status 200
 if [ "$(sql "SELECT COUNT(*) FROM smartCARS3_Sessions WHERE sessionID = '$resumed'")" != 0 ]; then

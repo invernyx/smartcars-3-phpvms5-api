@@ -5,7 +5,7 @@ require_once __DIR__ . '/tokens.php';
 // Schema
 // ---------------------------------------------------------------------------
 
-define('MODULE_SCHEMA_VERSION', 8);
+define('MODULE_SCHEMA_VERSION', 9);
 
 function runModuleStatement(Database $database, $statement, $parameters = array())
 {
@@ -101,6 +101,9 @@ function migrateModuleSchema(Database $database)
         return false;
     if (!addModuleColumn($database, 'smartCARS3_Sessions', 'saltFingerprint', 'CHAR(64) NULL'))
         return false;
+    // Binds a 1.0.x row to the pilot's password at the upgrade, so a password change ends it like a hashed one.
+    if (!runModuleStatement($database, "UPDATE smartCARS3_Sessions s JOIN " . dbPrefix . "pilots p ON p.pilotid = s.pilotID SET s.saltFingerprint = SHA2(CONCAT('smartcars-session|', p.password, '|', p.salt), 256) WHERE s.isHashed = 0 AND s.saltFingerprint IS NULL"))
+        return false;
     // A prefix keeps the key within 767 bytes on a 1.0.2 table, whose sessionID is varchar(256); a stored hash is 64 characters.
     if (!addModuleIndex($database, 'smartCARS3_Sessions', 'sessionLookup', 'sessionID(64)'))
         return false;
@@ -185,32 +188,50 @@ function storeSession(Database $database, array $pilot, $lifetimeSeconds)
 
 function findSessionPilot(Database $database, $token)
 {
+    $session = findSession($database, $token);
+    return $session === null ? null : $session['pilot'];
+}
+
+/**
+ * The pilot of a session or token, with whether the session row was stored raw by 1.0.x and its expiry
+ * (null for a token).
+ */
+function findSession(Database $database, $token)
+{
     if (!is_string($token) || $token === '')
         return null;
     try {
-        if (isTokenShaped($token))
-            return tokenPilot($database, $token);
-        return sessionPilot($database, $token);
+        if (isTokenShaped($token)) {
+            $pilot = tokenPilot($database, $token);
+            return $pilot === null ? null : array('pilot' => $pilot, 'isRaw' => false, 'expiry' => null);
+        }
+        return sessionRow($database, $token);
     } catch (Throwable $e) {
         error_log('smartCARS: the session could not be checked: ' . describeTokenFailure($e));
         error(500, 'The session could not be checked');
     }
 }
 
-/**
- * A row stored raw by a 1.0.x module is accepted unless $isRawAccepted is false: it carries no
- * saltFingerprint, so a password change would not end what is issued from it.
- */
 function sessionPilot(Database $database, $token, $isRawAccepted = true)
+{
+    $session = sessionRow($database, $token, $isRawAccepted);
+    return $session === null ? null : $session['pilot'];
+}
+
+/**
+ * A row stored raw by a 1.0.x module is accepted unless $isRawAccepted is false: it is never renewed
+ * or exchanged, so it ends at its own expiry.
+ */
+function sessionRow(Database $database, $token, $isRawAccepted = true)
 {
     $tokenHash = hash('sha256', $token);
     $sessions = $isRawAccepted
         ? $database->fetch(
-            'SELECT pilotID, sessionID, isHashed, saltFingerprint FROM smartCARS3_Sessions WHERE expiry >= ? AND ((isHashed = 1 AND sessionID = ?) OR (isHashed = 0 AND sessionID = ?))',
+            'SELECT pilotID, sessionID, expiry, isHashed, saltFingerprint FROM smartCARS3_Sessions WHERE expiry >= ? AND ((isHashed = 1 AND sessionID = ?) OR (isHashed = 0 AND sessionID = ?))',
             array(time(), $tokenHash, $token)
         )
         : $database->fetch(
-            'SELECT pilotID, sessionID, isHashed, saltFingerprint FROM smartCARS3_Sessions WHERE expiry >= ? AND isHashed = 1 AND sessionID = ?',
+            'SELECT pilotID, sessionID, expiry, isHashed, saltFingerprint FROM smartCARS3_Sessions WHERE expiry >= ? AND isHashed = 1 AND sessionID = ?',
             array(time(), $tokenHash)
         );
     if ($sessions === null)
@@ -226,9 +247,10 @@ function sessionPilot(Database $database, $token, $isRawAccepted = true)
         if ($pilots === array())
             continue;
         $pilot = $pilots[0];
-        if ($isHashed && !hash_equals(saltFingerprint($pilot), (string) $session['saltFingerprint']))
+        // A 1.0.x row carries one once the schema step bound it to the password.
+        if (($isHashed || $session['saltFingerprint'] !== null) && !hash_equals(saltFingerprint($pilot), (string) $session['saltFingerprint']))
             continue;
-        return $pilot;
+        return array('pilot' => $pilot, 'isRaw' => !$isHashed, 'expiry' => intval($session['expiry']));
     }
     return null;
 }

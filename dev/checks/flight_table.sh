@@ -30,7 +30,7 @@ sql 'ALTER TABLE smartCARS3_OngoingFlights DROP COLUMN uuid'
 sql 'UPDATE smartCARS3_Schema SET version = 4'
 request GET data/news "" "$session"
 expect_status 200
-[ "$(sql 'SELECT MAX(version) FROM smartCARS3_Schema')" = 8 ] || fail "smartCARS3_Schema does not hold 8"
+[ "$(sql 'SELECT MAX(version) FROM smartCARS3_Schema')" = 9 ] || fail "smartCARS3_Schema does not hold 9"
 [ "$(module_columns smartCARS3_Flights)" = uuid,pilotID,bidID,kind,code,flightnum,depicao,arricao,aircraftID,route,cruise,diversion,state,pirepID,createdAt,updatedAt ] || fail "smartCARS3_Flights columns: $(module_columns smartCARS3_Flights)"
 [ "$(module_columns smartCARS3_FlightAnalyses)" = pirepID,pilotID,formatVersion,touchdownRateFpm,landingGrade,flightScore,landingAnalysis,flightScoreData,approachTrail,takeoffAnalysis,takeoffTrail,debrief,signedLandingAnalysis,signedTakeoffAnalysis,landingVerified,takeoffVerified,updatedAt ] || fail "smartCARS3_FlightAnalyses columns: $(module_columns smartCARS3_FlightAnalyses)"
 [ "$(module_columns smartCARS3_PirepData)" = pirepID,pilotID,score,cruiseLevel,blockFuel,zfw,blockOffTime,blockOnTime,blockTime,passengers,cargo,network,simVersion,filedAt,trackingID,plannedArrival ] || fail "smartCARS3_PirepData columns: $(module_columns smartCARS3_PirepData)"
@@ -45,7 +45,7 @@ sql "INSERT INTO smartCARS3_FlightData (pilotID, pirepID, locations, log) VALUES
 sql 'UPDATE smartCARS3_Schema SET version = 7'
 request GET data/news "" "$session"
 expect_status 200
-[ "$(sql 'SELECT MAX(version) FROM smartCARS3_Schema')" = 8 ] || fail "smartCARS3_Schema does not hold 8"
+[ "$(sql 'SELECT MAX(version) FROM smartCARS3_Schema')" = 9 ] || fail "smartCARS3_Schema does not hold 9"
 [ "$(sql "SELECT GROUP_CONCAT(DATA_TYPE ORDER BY COLUMN_NAME) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'smartCARS3_FlightData' AND COLUMN_NAME IN ('locations', 'log')")" = mediumblob,mediumblob ] || fail "the flight data columns are not MEDIUMBLOB"
 [ "$(sql "SELECT CONCAT(locations, ' ', log) FROM smartCARS3_FlightData WHERE pilotID = 1 AND pirepID = 1")" = "kept locations kept log" ] || fail "the stored flight data changed"
 sql "DELETE FROM smartCARS3_FlightData WHERE pilotID = 1 AND pirepID = 1"
