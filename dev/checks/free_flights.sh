@@ -333,6 +333,7 @@ check "flights/complete of a free flight removes its temporary schedule when the
 set_module_config "'freeFlights' => true"
 session=$(login 1 password)
 uuid=$(free_flight_id '{"flightNumber":"VMS953","departure":"KJFK","arrival":"KBOS"}' "$session")
+# Live on the dev site's MySQL 5.7 only: 8.0 caches information_schema.TABLES (information_schema_stats_expiry).
 schedule_auto_increment() {
     sql "SELECT AUTO_INCREMENT FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'phpvms_schedules'"
 }
