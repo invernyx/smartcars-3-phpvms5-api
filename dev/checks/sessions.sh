@@ -170,7 +170,7 @@ fi
 
 check "a raw 1.0.2 session row works until it expires"
 raw_session="$RAW_HEADER.$(base64url '{"sub":7,"exp":9999999999}').rawsignature"
-sql "INSERT INTO smartCARS3_Sessions (pilotID, sessionID, expiry) VALUES (7, '$raw_session', 9999999999)"
+sql "INSERT INTO smartCARS3_Sessions (pilotID, sessionID, expiry, saltFingerprint) SELECT pilotid, '$raw_session', 9999999999, SHA2(CONCAT('smartcars-session|', password, '|', salt), 256) FROM phpvms_pilots WHERE pilotid = 7"
 request GET pilot/statistics "" "$raw_session"
 expect_status 200
 expect_json .pirepsFiled 0
@@ -181,9 +181,17 @@ sql "UPDATE smartCARS3_Sessions SET expiry = 1 WHERE sessionID = '$raw_session'"
 request GET pilot/statistics "" "$raw_session"
 expect_status 401
 
+check "a raw session row without a salt fingerprint is refused"
+unbound_session="$RAW_HEADER.$(base64url '{"sub":7,"exp":9999999999}').unbound"
+sql "INSERT INTO smartCARS3_Sessions (pilotID, sessionID, expiry) VALUES (7, '$unbound_session', 9999999999)"
+request GET pilot/statistics "" "$unbound_session"
+expect_status 401
+request POST pilot/resume "$(jq -nc --arg session "$unbound_session" '{session: $session}')"
+expect_status 401
+
 check "the pilot comes from the session row, not from the token payload"
 forged_session="$RAW_HEADER.$(base64url '{"sub":1,"exp":9999999999}').forged"
-sql "INSERT INTO smartCARS3_Sessions (pilotID, sessionID, expiry) VALUES (7, '$forged_session', 9999999999)"
+sql "INSERT INTO smartCARS3_Sessions (pilotID, sessionID, expiry, saltFingerprint) SELECT pilotid, '$forged_session', 9999999999, SHA2(CONCAT('smartcars-session|', password, '|', salt), 256) FROM phpvms_pilots WHERE pilotid = 7"
 request GET pilot/statistics "" "$forged_session"
 expect_status 200
 expect_json .pirepsFiled 0

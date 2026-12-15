@@ -15,8 +15,8 @@ function isSignInAttemptAllowed(Database $database, $pilotId)
     // MySQL applies the assignments in order, so failures must be set while windowStart still holds the old window.
     $result = $database->execute(
         'INSERT INTO smartCARS3_LoginAttempts (pilotID, windowStart, failures) VALUES (?, ?, LAST_INSERT_ID(1))'
-            . ' ON DUPLICATE KEY UPDATE failures = LEAST(LAST_INSERT_ID(IF(windowStart > ?, failures + 1, 1)), ?), windowStart = IF(windowStart > ?, windowStart, ?)',
-        array(intval($pilotId), $now, $windowEnd, SIGN_IN_FAILURE_LIMIT, $windowEnd, $now)
+            . ' ON DUPLICATE KEY UPDATE failures = LEAST(LAST_INSERT_ID(IF(windowStart > ?, failures + 1, 1)), ' . (int) SIGN_IN_FAILURE_LIMIT . '), windowStart = IF(windowStart > ?, windowStart, ?)',
+        array(intval($pilotId), $now, $windowEnd, $windowEnd, $now)
     );
     if ($result !== true)
         error(500, 'The sign-in attempt could not be recorded');

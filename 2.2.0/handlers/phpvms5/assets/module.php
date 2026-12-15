@@ -247,8 +247,9 @@ function sessionRow(Database $database, $token, $isRawAccepted = true)
         if ($pilots === array())
             continue;
         $pilot = $pilots[0];
-        // A 1.0.x row carries one once the schema step bound it to the password.
-        if (($isHashed || $session['saltFingerprint'] !== null) && !hash_equals(saltFingerprint($pilot), (string) $session['saltFingerprint']))
+        // A 1.0.x row has one once the schema step bound it to the password; one without (a 1.0.x module put
+        // back after the upgrade, a pilot missing then) is refused, as nothing would end it.
+        if ($session['saltFingerprint'] === null || !hash_equals(saltFingerprint($pilot), (string) $session['saltFingerprint']))
             continue;
         return array('pilot' => $pilot, 'isRaw' => !$isHashed, 'expiry' => intval($session['expiry']));
     }

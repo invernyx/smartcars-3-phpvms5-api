@@ -164,7 +164,7 @@ fi
 
 check "exchange from a raw 1.0.x session row is refused: invalid_token"
 raw_session="eyJ0eXAiOiJKV1QifQ.$(printf '%s' '{"sub":1,"exp":9999999999}' | base64 | tr -d '=\n').raw"
-sql "INSERT INTO smartCARS3_Sessions (pilotID, sessionID, expiry) VALUES (1, '$raw_session', 9999999999)"
+sql "INSERT INTO smartCARS3_Sessions (pilotID, sessionID, expiry, saltFingerprint) SELECT pilotid, '$raw_session', 9999999999, SHA2(CONCAT('smartcars-session|', password, '|', salt), 256) FROM phpvms_pilots WHERE pilotid = 1"
 expect_works "$raw_session"
 exchange_session "$raw_session"
 expect_refusal 401 invalid_token

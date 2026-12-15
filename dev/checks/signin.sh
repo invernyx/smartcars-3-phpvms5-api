@@ -149,7 +149,7 @@ wait
 wrong_answers=$(cat /tmp/burst-* | grep -c '^401$')
 limited_answers=$(cat /tmp/burst-* | grep -c '^429$')
 rm -f /tmp/burst-*
-if [ "$wrong_answers" -gt 1 ] || [ $((wrong_answers + limited_answers)) != 12 ]; then
+if [ "$wrong_answers" != 1 ] || [ $((wrong_answers + limited_answers)) != 12 ]; then
     fail "with 9 failures on record, $wrong_answers of 12 parallel attempts were let through and $limited_answers refused"
 fi
 login_request 6 password
@@ -195,7 +195,7 @@ expect_status 401
 check "pilot/resume of a raw 1.0.2 session row answers it back until it expires"
 raw_session="$SIGNIN_HEADER.$(signin_base64url '{"sub":7,"exp":9999999999}').rawsignature"
 raw_expiry=$(($(date +%s) + 3600))
-sql "INSERT INTO smartCARS3_Sessions (pilotID, sessionID, expiry) VALUES (7, '$raw_session', $raw_expiry)"
+sql "INSERT INTO smartCARS3_Sessions (pilotID, sessionID, expiry, saltFingerprint) SELECT pilotid, '$raw_session', $raw_expiry, SHA2(CONCAT('smartcars-session|', password, '|', salt), 256) FROM phpvms_pilots WHERE pilotid = 7"
 hashed_before=$(sql "SELECT COUNT(*) FROM smartCARS3_Sessions WHERE pilotID = 7 AND isHashed = 1")
 session_request resume "$raw_session"
 expect_status 200
