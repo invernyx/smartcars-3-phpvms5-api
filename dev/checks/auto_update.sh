@@ -627,6 +627,36 @@ set_module_config "'autoUpdate' => true"
 expect_rolled_back "$before" 'the health check failed: the request failed'
 [ "$(fake_github_hits asset)" = 0 ] || fail "a release was downloaded during the rollback"
 
+check "an interrupted update on a site whose script URL is no longer known is kept, with its backup and marker, until it can be checked"
+restore_module
+reset_auto_update
+cut_off_after_switch 'interrupted before the health check ended'
+set_module_config "'autoUpdate' => true, 'scriptUrl' => 'http://127.0.0.1/smartcars/api/phpvms5/'"
+run_update "v$NEXT"
+expect_result_like "$NEXT" '^failed: the script URL of this site is not known'
+[ "$(rolled_back)" = "$NEXT|interrupted before the health check ended" ] || fail "the marker changed: $(rolled_back)"
+[ -f "$staging/backup/complete" ] && [ -f "$staging/backup/api.php" ] || fail "the backup was removed: $(module_listing)"
+expect_served "$NEXT"
+[ "$(fake_github_hits latest)" = 0 ] || fail "GitHub was asked"
+set_module_config "'autoUpdate' => true"
+run_update "v$NEXT"
+expect_result "$NEXT" 'skipped: already installed'
+[ "$(rolled_back)" = '-|-' ] || fail "the checked release is still remembered: $(rolled_back)"
+expect_no_leftovers "$NEXT"
+
+check "a rollback that cannot put the old api.php back writes the ROLLBACK FAILED marker and keeps the backup and the new folder"
+restore_module
+reset_auto_update
+answer=$(curl -s "$SOURCE_CHECK_URL?v=$CURRENT&release=$NEXT&dev=1&rollback=1")
+[ "$answer" = '{"served":"9.9.9","isNewFolderKept":true,"isBackupKept":true}' ] || fail "the failed rollback left: $answer"
+[ "$(rolled_back)" = '9.9.9|ROLLBACK FAILED: the health check answered 500' ] || fail "the marker is $(rolled_back)"
+expect_result_like 9.9.9 '^ROLLBACK FAILED, version 9\.9\.9 is still served'
+reset_auto_update
+answer=$(curl -s "$SOURCE_CHECK_URL?v=$CURRENT&release=$NEXT&dev=1&rollback=1&restorable=1")
+[ "$answer" = '{"served":"9.9.8","isNewFolderKept":false,"isBackupKept":false}' ] || fail "the rollback left: $answer"
+[ "$(rolled_back)" = '9.9.9|the health check answered 500' ] || fail "the marker is $(rolled_back)"
+reset_auto_update
+
 check "a failed rollback keeps its backup and marker"
 restore_module
 reset_auto_update

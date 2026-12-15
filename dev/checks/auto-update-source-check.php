@@ -3,6 +3,8 @@
 // download from and which redirects its health check follows, as the dev site (dev=1) or as a live site that still holds the dev constant (dev=0), and
 // runs its HTTP client, with curl and with PHP streams, against the fake GitHub's redirects and oversized
 // answers (dev/checks/fake-github.php).
+// With rollback=1 it instead runs the updater's rollback on a scratch module folder in /tmp, whose backup
+// cannot be put back unless restorable=1, and answers what is left; the result goes to the site's database.
 
 const MODULE_DIR = '/var/www/html/smartcars';
 const MAX_BYTES = 10485760;
@@ -21,6 +23,44 @@ $fake = 'http://' . $_SERVER['HTTP_HOST'] . dirname($_SERVER['SCRIPT_NAME']) . '
 define('SMARTCARS_DEV_RELEASE_SOURCE', $fake . '/repos/invernyx/smartcars-3-phpvms5-api/releases/latest');
 define('SMARTCARS_DEV_SITE', isset($_GET['dev']) && $_GET['dev'] === '1');
 require_once MODULE_DIR . '/' . $version . '/handlers/phpvms5/assets/auto-update.php';
+
+if (isset($_GET['rollback']) && $_GET['rollback'] === '1') {
+    require_once MODULE_DIR . '/' . $version . '/handlers/phpvms5/assets/database.php';
+    define('dbName', 'phpvms');
+    define('dbHost', 'db');
+    define('dbUsername', 'phpvms');
+    define('dbPassword', 'phpvms');
+    $root = '/tmp/smartcars-rollback-check';
+    $staging = $root . '/9.9.8/.update-0123456789abcdef';
+    $backup = $staging . '/backup';
+    if (is_dir($backup)) {
+        chmod($backup, 0755);
+    }
+    autoUpdateDeleteTree($root);
+    mkdir($backup, 0755, true);
+    mkdir($root . '/9.9.9');
+    file_put_contents($root . '/9.9.9/environment.php', "<?php\n");
+    file_put_contents($root . '/api.php', "<?php\n\$defaultVersion = '9.9.9';\n");
+    file_put_contents($backup . '/api.php', "<?php\n\$defaultVersion = '9.9.8';\n");
+    file_put_contents($backup . '/complete', '');
+    // The web server does not run as root: a backup folder it cannot write keeps api.php from being renamed out of it.
+    if (!isset($_GET['restorable']) || $_GET['restorable'] !== '1') {
+        chmod($backup, 0555);
+    }
+    $database = new Database(dbName, dbHost, dbUsername, dbPassword);
+    autoUpdateRollBack($database, $root, '9.9.9', '9.9.8', $staging, 'the health check answered 500');
+    clearstatcache();
+    echo json_encode(array(
+        'served' => apiFileVersion($root . '/api.php'),
+        'isNewFolderKept' => is_dir($root . '/9.9.9'),
+        'isBackupKept' => is_file($backup . '/api.php'),
+    ));
+    if (is_dir($backup)) {
+        chmod($backup, 0755);
+    }
+    autoUpdateDeleteTree($root);
+    exit;
+}
 
 $addresses = array(
     'https://api.github.com/repos/invernyx/smartcars-3-phpvms5-api/releases/latest',

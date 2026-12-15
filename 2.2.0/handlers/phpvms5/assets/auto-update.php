@@ -809,7 +809,7 @@ function autoUpdateRollBack(Database &$database, $root, $version, $previous, $st
 {
     $isRestored = autoUpdateRestoreBackup($root, $staging . '/backup');
     clearstatcache();
-    $isOldVersionServed = installedModuleVersion() === $previous;
+    $isOldVersionServed = apiFileVersion($root . '/api.php') === $previous;
     $isCleaned = false;
     // Only once the old api.php is back: until then the new folder is the one the site serves. The
     // backup stays while a file is still to be put back from it: the next update check does that.
@@ -866,9 +866,11 @@ function autoUpdateRecoverInterrupted(Database &$database, $root, $installed)
         return false;
     }
     $healthUrl = autoUpdateHealthUrl();
-    $problem = $healthUrl === null
-        ? 'the script URL of this site is not known, so the update could not be checked'
-        : autoUpdateHealthProblem($healthUrl, $installed, $previous['version']);
+    // The version answered this nudge, so it runs: it is kept, with its backup and its marker, until it can be checked.
+    if ($healthUrl === null) {
+        throw new AutoUpdateFailure('the script URL of this site is not known, so the interrupted update could not be checked (set scriptUrl in smartcars-config.php)');
+    }
+    $problem = autoUpdateHealthProblem($healthUrl, $installed, $previous['version']);
     if ($problem === null) {
         return false;
     }
@@ -905,8 +907,12 @@ function runAutoUpdate(Database &$database, $tagHint)
                 $version = $installed;
                 throw new AutoUpdateFailure('the rollback of this release failed earlier, copy the module\'s files again by hand');
             }
-            if ($state['rolledBackReason'] === AUTO_UPDATE_INTERRUPTED_REASON && autoUpdateRecoverInterrupted($database, $root, $installed)) {
-                return;
+            if ($state['rolledBackReason'] === AUTO_UPDATE_INTERRUPTED_REASON) {
+                $version = $installed;
+                if (autoUpdateRecoverInterrupted($database, $root, $installed)) {
+                    return;
+                }
+                $version = null;
             }
         }
         autoUpdateCleanLeftovers($root, $installed);
