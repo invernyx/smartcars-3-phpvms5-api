@@ -98,6 +98,17 @@ expect_tables_at_current_schema() {
     [ "$(index_columns smartCARS3_AutoUpdate PRIMARY)" = id ] || fail "smartCARS3_AutoUpdate primary key: $(index_columns smartCARS3_AutoUpdate PRIMARY)"
 }
 
+check "A first request puts the sample config in place whole and leaves no temporary copy"
+clear_module_config
+request GET /
+expect_status 200
+if ! cmp -s "$MODULE_CONFIG_FILE" /module-root/smartcars-config.sample.php; then
+    fail "smartcars-config.php is not a whole copy of the sample"
+fi
+if [ -n "$(find /module-root -maxdepth 1 -name 'smartcars-config.php.*')" ]; then
+    fail "a temporary copy was left: $(find /module-root -maxdepth 1 -name 'smartcars-config.php.*')"
+fi
+
 check "A first module request creates the token, nonce, registration, housekeeping and auto-update tables at the current schema"
 request GET /
 expect_status 200

@@ -14,11 +14,28 @@ function moduleConfig()
     }
     // A read-only module folder (or a failed copy) is not an error: the sample's values apply.
     if (!file_exists($sitePath) && file_exists($samplePath) && is_writable($root)) {
-        @copy($samplePath, $sitePath);
+        placeSampleConfig($samplePath, $sitePath);
     }
     $site = file_exists($sitePath) ? include $sitePath : array();
     $config = array_replace_recursive($sample, is_array($site) ? $site : array());
     return $config;
+}
+
+/**
+ * Copies the sample next to the site file and renames it into place, so a request never includes a copy
+ * cut short (a full disk, another request copying at the same time). An existing site file is never replaced.
+ */
+function placeSampleConfig($samplePath, $sitePath)
+{
+    $temporaryPath = $sitePath . '.' . bin2hex(random_bytes(8)) . '.tmp';
+    $isCopied = @copy($samplePath, $temporaryPath);
+    clearstatcache(true, $temporaryPath);
+    $isPlaced = $isCopied
+        && @filesize($temporaryPath) === @filesize($samplePath)
+        && !file_exists($sitePath)
+        && @rename($temporaryPath, $sitePath);
+    if (!$isPlaced && file_exists($temporaryPath) && !@unlink($temporaryPath))
+        error_log('smartCARS: the temporary copy ' . $temporaryPath . ' of the sample config could not be deleted');
 }
 
 // Only the dev site's local.config.php (dev/setup.sh) defines the constant: a test key file left on, or
