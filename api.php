@@ -246,7 +246,12 @@ if (count($requestURL) > 0) {
     } catch (Exception $e) {
         error(500, 'Database credentials could not be loaded');
     }
-    if (!ensureModuleSchema($database)) {
+    $isSchemaCurrent = ensureModuleSchema($database);
+    if ($isSchemaCurrent === null) {
+        header('Retry-After: 30');
+        error(503, 'The smartCARS tables are being updated, try again in a moment');
+    }
+    if (!$isSchemaCurrent) {
         error(500, 'The smartCARS tables could not be created or updated');
     }
 

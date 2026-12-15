@@ -1,11 +1,13 @@
 <?php
 require_once __DIR__ . '/tokens.php';
+require_once __DIR__ . '/locks.php';
 
 // ---------------------------------------------------------------------------
 // Schema
 // ---------------------------------------------------------------------------
 
 define('MODULE_SCHEMA_VERSION', 9);
+define('SCHEMA_LOCK_WAIT_SECONDS', 3);
 
 function runModuleStatement(Database $database, $statement, $parameters = array())
 {
@@ -124,15 +126,31 @@ function migrateModuleSchema(Database $database)
     return runModuleStatement($database, 'INSERT INTO smartCARS3_Schema (version) VALUES (?)', array(MODULE_SCHEMA_VERSION));
 }
 
+/**
+ * True once the tables are current, false when the step failed, null while another request runs it.
+ */
 function ensureModuleSchema(Database $database)
 {
     if (moduleSchemaVersion($database) >= MODULE_SCHEMA_VERSION)
         return true;
+    // Without the lock, every request arriving during a long FlightData rebuild would queue its own ALTER.
+    $lockName = moduleLockName('schema');
+    $lock = $database->fetch('SELECT GET_LOCK(?, ?) AS isObtained', array($lockName, SCHEMA_LOCK_WAIT_SECONDS));
+    if ($lock === null) {
+        error_log('smartCARS: the lock on updating the module tables could not be taken');
+        return false;
+    }
+    if (intval($lock[0]['isObtained']) !== 1)
+        return null;
     try {
+        if (moduleSchemaVersion($database) >= MODULE_SCHEMA_VERSION)
+            return true;
         return migrateModuleSchema($database);
     } catch (Exception $e) {
         error_log('smartCARS: updating the module tables failed: ' . $e->getMessage());
         return false;
+    } finally {
+        $database->fetch('SELECT RELEASE_LOCK(?)', array($lockName));
     }
 }
 

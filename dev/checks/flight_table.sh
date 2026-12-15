@@ -50,6 +50,55 @@ expect_status 200
 [ "$(sql "SELECT CONCAT(locations, ' ', log) FROM smartCARS3_FlightData WHERE pilotID = 1 AND pirepID = 1")" = "kept locations kept log" ] || fail "the stored flight data changed"
 sql "DELETE FROM smartCARS3_FlightData WHERE pilotID = 1 AND pirepID = 1"
 
+SCHEMA_LOCK_SQL="CONCAT('smartcars_', LEFT(MD5(DATABASE()), 8), '_schema')"
+
+hold_schema_lock() {
+    "${MYSQL[@]}" -N -B -e "SELECT GET_LOCK($SCHEMA_LOCK_SQL, 0); SELECT SLEEP($1);" > /dev/null 2>&1 &
+    lock_holder=$!
+    for _ in $(seq 1 50); do
+        [ "$(sql "SELECT IS_USED_LOCK($SCHEMA_LOCK_SQL) IS NOT NULL")" = 1 ] && break
+        sleep 0.1
+    done
+}
+
+flight_data_types() {
+    sql "SELECT GROUP_CONCAT(DATA_TYPE ORDER BY COLUMN_NAME) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'smartCARS3_FlightData' AND COLUMN_NAME IN ('locations', 'log')"
+}
+
+check "A module request answers 503 at once and changes no table while another request holds the schema step"
+session=$(login 1 password)
+sql "ALTER TABLE smartCARS3_FlightData MODIFY locations BLOB NOT NULL, MODIFY log BLOB NOT NULL"
+sql 'UPDATE smartCARS3_Schema SET version = 7'
+hold_schema_lock 15
+started=$(date +%s)
+request GET data/news "" "$session"
+waited=$(($(date +%s) - started))
+sql "KILL $(sql "SELECT IS_USED_LOCK($SCHEMA_LOCK_SQL)")"
+wait "$lock_holder" 2> /dev/null
+expect_status 503
+expect_header Retry-After 30
+[ "$waited" -le 6 ] || fail "the 503 took $waited s"
+[ "$(sql 'SELECT MAX(version) FROM smartCARS3_Schema')" = 7 ] || fail "smartCARS3_Schema changed while the step was held"
+[ "$(flight_data_types)" = blob,blob ] || fail "the flight data columns changed while the step was held: $(flight_data_types)"
+request GET data/news "" "$session"
+expect_status 200
+[ "$(flight_data_types)" = mediumblob,mediumblob ] || fail "the next request did not widen the flight data columns"
+
+check "A request that waited for the schema step reads the version again and skips a step another request finished"
+session=$(login 1 password)
+sql "ALTER TABLE smartCARS3_FlightData MODIFY locations BLOB NOT NULL, MODIFY log BLOB NOT NULL"
+sql 'UPDATE smartCARS3_Schema SET version = 7'
+hold_schema_lock 2
+curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $session" "$MODULE_URL/data/news" > /tmp/schema-waiter &
+waiter=$!
+sleep 0.5
+sql 'UPDATE smartCARS3_Schema SET version = 9'
+wait "$lock_holder"
+wait "$waiter"
+[ "$(cat /tmp/schema-waiter)" = 200 ] || fail "the waiting request answered $(cat /tmp/schema-waiter)"
+[ "$(flight_data_types)" = blob,blob ] || fail "the waiting request ran the step again: $(flight_data_types)"
+sql "ALTER TABLE smartCARS3_FlightData MODIFY locations MEDIUMBLOB NOT NULL, MODIFY log MEDIUMBLOB NOT NULL"
+
 check "flights/start answers the tracking id of a new open booked flight row"
 session=$(login 1 password)
 sql "INSERT INTO phpvms_bids (pilotid, routeid, dateadded) VALUES (1, 1, NOW())"
