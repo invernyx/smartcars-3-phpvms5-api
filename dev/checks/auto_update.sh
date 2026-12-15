@@ -234,6 +234,52 @@ if log_since_mark | grep -qiE 'gone away|PHP (Warning|Fatal)'; then
     fail "the closed connection was logged: $(log_since_mark | grep -iE 'gone away|PHP (Warning|Fatal)')"
 fi
 
+check "a reconnect during the update takes the update lock again on the new connection"
+restore_module
+reset_auto_update
+fake_github "$(jq -nc --arg tag "v$NEXT" '{latest: [{tag: $tag}], delaySec: 3}')"
+start_update "v$NEXT"
+connection=$(sql "SELECT IS_USED_LOCK($AUTO_UPDATE_LOCK_SQL)")
+if [ -z "$connection" ] || [ "$connection" = NULL ]; then
+    fail "the update was not running after the 202"
+else
+    sql "KILL $connection"
+fi
+holder=
+for _ in $(seq 1 100); do
+    holder=$(sql "SELECT IFNULL(IS_USED_LOCK($AUTO_UPDATE_LOCK_SQL), 0)")
+    [ "$holder" != 0 ] && [ "$holder" != "$connection" ] && break
+    [ "$(sql 'SELECT lastResult IS NOT NULL FROM smartCARS3_AutoUpdate WHERE id = 1')" = 1 ] && break
+    sleep 0.1
+done
+[ "$holder" != 0 ] && [ "$holder" != "$connection" ] || fail "the lock was not taken again after the reconnect"
+wait_for_auto_update
+expect_result "$NEXT" installed
+expect_served "$NEXT"
+
+check "a reconnect during the update that finds the update lock taken stops before any file changes"
+restore_module
+reset_auto_update
+before=$(module_fingerprint)
+fake_github "$(jq -nc --arg tag "v$NEXT" '{latest: [{tag: $tag}], delaySec: 3}')"
+start_update "v$NEXT"
+connection=$(sql "SELECT IS_USED_LOCK($AUTO_UPDATE_LOCK_SQL)")
+if [ -z "$connection" ] || [ "$connection" = NULL ]; then
+    fail "the update was not running after the 202"
+else
+    sql "KILL $connection"
+fi
+"${MYSQL[@]}" -N -B -e "SELECT GET_LOCK($AUTO_UPDATE_LOCK_SQL, 5); SELECT SLEEP(8);" > /dev/null &
+holder_pid=$!
+for _ in $(seq 1 100); do
+    [ "$(sql 'SELECT lastResult IS NOT NULL FROM smartCARS3_AutoUpdate WHERE id = 1')" = 1 ] && break
+    sleep 0.1
+done
+expect_result "$NEXT" 'failed: the update lock was lost'
+expect_site_untouched "$before"
+[ "$(rolled_back)" = '-|-' ] || fail "the release was remembered as rolled back: $(rolled_back)"
+wait "$holder_pid"
+
 check "the installed version is skipped"
 fake_release "v$CURRENT"
 expect_refused "$CURRENT" '^skipped: already installed$'
@@ -480,6 +526,16 @@ run_update "v$NEXT"
 expect_result "$NEXT" installed
 [ "$(fake_github_hits health)" = 1 ] || fail "the health check went $(fake_github_hits health) times through the redirect"
 
+check "a health redirect from https to http is refused, and so is one to another port; http to https on its default port is followed"
+restore_module
+answer=$(curl -s "$SOURCE_CHECK_URL?v=$CURRENT&release=$NEXT&dev=1")
+https_origin=https://web/smartcars/api/phpvms5/
+http_origin=http://web/smartcars/api/phpvms5/
+health_allowed=$(printf '%s' "$answer" | jq -r '.healthAllowed | to_entries | map(select(.value)) | map(.key) | join(",")')
+expected_health_allowed="$https_origin https://web/elsewhere/,$https_origin https://web:443/elsewhere/,$http_origin https://web/elsewhere/,$http_origin https://web:443/elsewhere/,$http_origin http://web/elsewhere/"
+[ "$health_allowed" = "$expected_health_allowed" ] || fail "health redirects allowed: $health_allowed"
+[ "$(printf '%s' "$answer" | jq -r '.healthAllowed | length')" = 12 ] || fail "the source check answered: $answer"
+
 check "a web server that answers the old version for a few seconds after the switch is asked again: installed"
 restore_module
 reset_auto_update
@@ -542,6 +598,45 @@ expect_no_leftovers "$NEXT"
 expect_served "$NEXT"
 [ "$(served_version "?v=$CURRENT")" = "$NEXT" ] || fail "?v=$CURRENT still answers $(served_version "?v=$CURRENT")"
 grep -qF "\$defaultVersion = '$NEXT';" "$MODULE_ROOT/api.php" || fail "the old api.php was put back"
+
+# The state an update cut off after its api.php was in leaves: $NEXT installed, the old folder with its completed backup, and $1 as the reason.
+cut_off_after_switch() {
+    fake_release "v$NEXT"
+    run_update "v$NEXT"
+    expect_result "$NEXT" installed
+    cp -a "$PRISTINE/$CURRENT" "$MODULE_ROOT/"
+    staging=$(leftover_staging "$CURRENT")
+    rm "$staging/release.zip"
+    for file in "${TOP_LEVEL_FILES[@]}"; do
+        cp -a "$PRISTINE/$file" "$staging/backup/$file"
+    done
+    touch "$staging/backup/complete"
+    chmod -R a+rwX "$MODULE_ROOT/$CURRENT"
+    sql "UPDATE smartCARS3_AutoUpdate SET rolledBackVersion = '$NEXT', rolledBackReason = '$1'"
+    fake_release "v$NEXT"
+}
+
+check "an interrupted update whose new version fails the health check is rolled back"
+restore_module
+reset_auto_update
+before=$(module_fingerprint)
+cut_off_after_switch 'interrupted before the health check ended'
+set_module_config "'autoUpdate' => true, 'scriptUrl' => 'http://unreachable.invalid/smartcars/api/phpvms5/'"
+run_update "v$NEXT"
+set_module_config "'autoUpdate' => true"
+expect_rolled_back "$before" 'the health check failed: the request failed'
+[ "$(fake_github_hits asset)" = 0 ] || fail "a release was downloaded during the rollback"
+
+check "a failed rollback keeps its backup and marker"
+restore_module
+reset_auto_update
+cut_off_after_switch 'ROLLBACK FAILED: the health check answered 500'
+run_update "v$NEXT"
+expect_result_like "$NEXT" '^failed: the rollback of this release failed earlier'
+[ "$(rolled_back)" = "$NEXT|ROLLBACK FAILED: the health check answered 500" ] || fail "the marker changed: $(rolled_back)"
+[ -f "$staging/backup/complete" ] && [ -f "$staging/backup/api.php" ] || fail "the backup was removed: $(module_listing)"
+expect_served "$NEXT"
+[ "$(fake_github_hits latest)" = 0 ] || fail "GitHub was asked"
 
 check "an update cut off before the new api.php was in: the next nudge puts the replaced files back and removes the new folder"
 restore_module

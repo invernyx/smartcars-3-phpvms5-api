@@ -16,6 +16,7 @@ define('AUTO_UPDATE_UNSUPPORTED_ZIP', 'zip');
 define('AUTO_UPDATE_UNSUPPORTED_NOT_WRITABLE', 'not_writable');
 define('AUTO_UPDATE_UNSUPPORTED_NO_HTTP', 'no_http');
 define('AUTO_UPDATE_INTERRUPTED_REASON', 'interrupted before the health check ended');
+define('AUTO_UPDATE_ROLLBACK_FAILED_PREFIX', 'ROLLBACK FAILED: ');
 define('AUTO_UPDATE_MODE_MASK', 0777);
 // The setgid bit kept: on a host that sets it, files made in the folder later keep the folder's group.
 define('AUTO_UPDATE_FOLDER_MODE_MASK', 02777);
@@ -35,6 +36,8 @@ define('AUTO_UPDATE_HEALTH_ATTEMPTS', 3);
 define('AUTO_UPDATE_HEALTH_RETRY_SEC', 3);
 define('AUTO_UPDATE_STALE_RETRY_SEC', 5);
 define('AUTO_UPDATE_STAGING_PREFIX', '.update-');
+define('AUTO_UPDATE_STAGING_PATTERN', '/\A' . preg_quote(AUTO_UPDATE_STAGING_PREFIX, '/') . '[0-9a-f]+\z/');
+define('AUTO_UPDATE_VERSION_FOLDER_PATTERN', '/\A[0-9]+\.[0-9]+\.[0-9]+\z/');
 define('AUTO_UPDATE_BACKUP_COMPLETE_FILE', 'complete');
 define('AUTO_UPDATE_UNIX_FILE_TYPE_MASK', 0170000);
 define('AUTO_UPDATE_UNIX_REGULAR_FILE', 0100000);
@@ -191,7 +194,7 @@ function recordAutoUpdateResult(Database &$database, $version, $result, array $o
         'lastResultVersion' => autoUpdateText($version, AUTO_UPDATE_VERSION_MAX_LENGTH),
         'lastResult' => autoUpdateText($result, AUTO_UPDATE_TEXT_MAX_LENGTH),
     );
-    autoUpdateSaveState($database, array_merge($values, $otherValues));
+    autoUpdateSaveState($database, array_merge($values, $otherValues), false);
 }
 
 function releaseAutoUpdateLock(Database $database)
@@ -201,8 +204,9 @@ function releaseAutoUpdateLock(Database $database)
 
 /**
  * True when this nudge may start an update: no other update runs and the last nudge whose signature passed
- * is an hour old. The lock is then held until releaseAutoUpdateLock or the end of the request, so a nudge
- * that arrives during the update is refused too.
+ * is an hour old. The lock belongs to this connection: it is held until releaseAutoUpdateLock or the end of
+ * the request, unless the server closes the connection first, and then autoUpdateOnLiveConnection takes it
+ * again on the new one. The hour this nudge starts refuses any other nudge in between.
  */
 function claimNudge(Database $database)
 {
@@ -263,8 +267,10 @@ function answerNudgeAndDetach()
 /**
  * Runs the work on the request's connection, or on a new one when that one no longer answers: a host can
  * close a connection left idle during the download (wait_timeout), and the result must still be written.
+ * The update lock went with the closed connection, so it is taken again on the new one; when another
+ * request holds it by then, the update stops here, unless $isLockRequired is false (its result).
  */
-function autoUpdateOnLiveConnection(Database &$database, callable $work)
+function autoUpdateOnLiveConnection(Database &$database, callable $work, $isLockRequired = true)
 {
     try {
         // @: a closed connection warns as well as throws; it is replaced below.
@@ -274,11 +280,15 @@ function autoUpdateOnLiveConnection(Database &$database, callable $work)
     }
     if (!$isAlive) {
         $database = new Database(dbName, dbHost, dbUsername, dbPassword);
+        $lock = autoUpdateFetch($database, 'SELECT GET_LOCK(?, 0) AS isObtained', array(moduleLockName(AUTO_UPDATE_LOCK)));
+        if (intval($lock[0]['isObtained']) !== 1 && $isLockRequired) {
+            throw new AutoUpdateFailure('the update lock was lost');
+        }
     }
     return $work($database);
 }
 
-function autoUpdateSaveState(Database &$database, array $values)
+function autoUpdateSaveState(Database &$database, array $values, $isLockRequired = true)
 {
     $columns = array_keys($values);
     $updates = array();
@@ -290,7 +300,7 @@ function autoUpdateSaveState(Database &$database, array $values)
     $parameters = array_merge(array(AUTO_UPDATE_ROW_ID), array_values($values));
     autoUpdateOnLiveConnection($database, function (Database $connection) use ($statement, $parameters) {
         autoUpdateExecute($connection, $statement, $parameters);
-    });
+    }, $isLockRequired);
 }
 
 function autoUpdateFinish(Database &$database, $version, $result, array $otherValues = array())
@@ -399,7 +409,7 @@ function autoUpdateCleanLeftovers($root, $installed)
 {
     $installedFolder = $root . '/' . $installed;
     $hasRestored = false;
-    foreach (autoUpdateFolderNames($installedFolder, '/\A' . preg_quote(AUTO_UPDATE_STAGING_PREFIX, '/') . '[0-9a-f]+\z/') as $name) {
+    foreach (autoUpdateFolderNames($installedFolder, AUTO_UPDATE_STAGING_PATTERN) as $name) {
         $staging = $installedFolder . '/' . $name;
         $backup = $staging . '/backup';
         if (is_file($backup . '/' . AUTO_UPDATE_BACKUP_COMPLETE_FILE)) {
@@ -413,7 +423,7 @@ function autoUpdateCleanLeftovers($root, $installed)
             throw new AutoUpdateFailure('the staging folder of an earlier update could not be removed');
         }
     }
-    foreach (autoUpdateFolderNames($root, '/\A[0-9]+\.[0-9]+\.[0-9]+\z/') as $name) {
+    foreach (autoUpdateFolderNames($root, AUTO_UPDATE_VERSION_FOLDER_PATTERN) as $name) {
         if ($name === $installed) {
             continue;
         }
@@ -642,15 +652,27 @@ function autoUpdateHealthUrl()
     return autoUpdateUrlParts($url) === null ? null : $url;
 }
 
-function autoUpdateHealthAnswer($healthUrl)
+// The same host, and never from https down to http: the check would no longer reach the site over verified TLS.
+function isAutoUpdateHealthRedirectAllowed($healthUrl, $url)
 {
     $origin = autoUpdateUrlParts($healthUrl);
-    $isSameHost = function ($url) use ($origin) {
-        $parts = autoUpdateUrlParts($url);
-        return $parts !== null && $parts['host'] === $origin['host'];
+    $parts = autoUpdateUrlParts($url);
+    if ($origin === null || $parts === null || $parts['host'] !== $origin['host']) {
+        return false;
+    }
+    if ($parts['scheme'] === $origin['scheme']) {
+        return $parts['port'] === $origin['port'];
+    }
+    return $parts['scheme'] === 'https' && $parts['port'] === 443;
+}
+
+function autoUpdateHealthAnswer($healthUrl)
+{
+    $isAllowed = function ($url) use ($healthUrl) {
+        return isAutoUpdateHealthRedirectAllowed($healthUrl, $url);
     };
     try {
-        $answer = autoUpdateHttpGet($healthUrl, 'application/json', AUTO_UPDATE_HEALTH_TIMEOUT_SEC, AUTO_UPDATE_MAX_JSON_BYTES, null, $isSameHost, AUTO_UPDATE_MAX_HEALTH_REDIRECTS);
+        $answer = autoUpdateHttpGet($healthUrl, 'application/json', AUTO_UPDATE_HEALTH_TIMEOUT_SEC, AUTO_UPDATE_MAX_JSON_BYTES, null, $isAllowed, AUTO_UPDATE_MAX_HEALTH_REDIRECTS);
     } catch (AutoUpdateFailure $e) {
         return array('version' => null, 'problem' => 'the health check failed: ' . $e->getMessage());
     }
@@ -740,6 +762,8 @@ function autoUpdateInstall(Database &$database, $root, $installed, array $releas
         // whatever happens to this request and its connection.
         try {
             autoUpdateSaveState($database, array('rolledBackVersion' => $version, 'rolledBackReason' => AUTO_UPDATE_INTERRUPTED_REASON));
+        } catch (AutoUpdateFailure $e) {
+            throw $e;
         } catch (Throwable $e) {
             throw new AutoUpdateFailure('the update state could not be written');
         }
@@ -762,30 +786,7 @@ function autoUpdateInstall(Database &$database, $root, $installed, array $releas
     }
 
     if ($problem !== null) {
-        $isRestored = autoUpdateRestoreBackup($root, $backup);
-        clearstatcache();
-        $isOldVersionServed = installedModuleVersion() === $installed;
-        $isCleaned = false;
-        // Only once the old api.php is back: until then the new folder is the one the site serves. The
-        // backup stays while a file is still to be put back from it: the next update check does that.
-        if ($isOldVersionServed) {
-            $isCleaned = autoUpdateDeleteTree($newFolder);
-            if ($isRestored) {
-                $isCleaned = autoUpdateDeleteTree($staging) && $isCleaned;
-            }
-        }
-        autoUpdateResetOpcache($root);
-        if (!$isOldVersionServed) {
-            $result = 'ROLLBACK FAILED, version ' . $version . ' is still served, copy the module\'s files again by hand: ' . $problem;
-        } else if (!$isRestored || !$isCleaned) {
-            $result = 'rolled back: ' . $problem . '; some files were left, the next update check puts them right';
-        } else {
-            $result = 'rolled back: ' . $problem;
-        }
-        autoUpdateFinish($database, $version, $result, array(
-            'rolledBackVersion' => $version,
-            'rolledBackReason' => autoUpdateText($problem, AUTO_UPDATE_TEXT_MAX_LENGTH),
-        ));
+        autoUpdateRollBack($database, $root, $version, $installed, $staging, $problem);
         return;
     }
 
@@ -800,10 +801,89 @@ function autoUpdateInstall(Database &$database, $root, $installed, array $releas
 }
 
 /**
+ * Puts $previous back from the backup in $staging and removes $version's folder. A rollback that could not
+ * put the old api.php back is remembered with AUTO_UPDATE_ROLLBACK_FAILED_PREFIX, so no later nudge removes
+ * that backup or forgets the failure.
+ */
+function autoUpdateRollBack(Database &$database, $root, $version, $previous, $staging, $problem)
+{
+    $isRestored = autoUpdateRestoreBackup($root, $staging . '/backup');
+    clearstatcache();
+    $isOldVersionServed = installedModuleVersion() === $previous;
+    $isCleaned = false;
+    // Only once the old api.php is back: until then the new folder is the one the site serves. The
+    // backup stays while a file is still to be put back from it: the next update check does that.
+    if ($isOldVersionServed) {
+        $isCleaned = autoUpdateDeleteTree($root . '/' . $version);
+        if ($isRestored) {
+            $isCleaned = autoUpdateDeleteTree($staging) && $isCleaned;
+        }
+    }
+    autoUpdateResetOpcache($root);
+    $reason = $problem;
+    if (!$isOldVersionServed) {
+        $result = 'ROLLBACK FAILED, version ' . $version . ' is still served, copy the module\'s files again by hand: ' . $problem;
+        $reason = AUTO_UPDATE_ROLLBACK_FAILED_PREFIX . $problem;
+    } else if (!$isRestored || !$isCleaned) {
+        $result = 'rolled back: ' . $problem . '; some files were left, the next update check puts them right';
+    } else {
+        $result = 'rolled back: ' . $problem;
+    }
+    autoUpdateFinish($database, $version, $result, array(
+        'rolledBackVersion' => $version,
+        'rolledBackReason' => autoUpdateText($reason, AUTO_UPDATE_TEXT_MAX_LENGTH),
+    ));
+}
+
+/**
+ * The completed backup an update cut off after its api.php was in left in the old version's folder, as
+ * array('version' => <that version>, 'staging' => <its staging folder>); null when there is none.
+ */
+function autoUpdatePreviousBackup($root, $installed)
+{
+    foreach (autoUpdateFolderNames($root, AUTO_UPDATE_VERSION_FOLDER_PATTERN) as $name) {
+        if ($name === $installed) {
+            continue;
+        }
+        foreach (autoUpdateFolderNames($root . '/' . $name, AUTO_UPDATE_STAGING_PATTERN) as $stagingName) {
+            $staging = $root . '/' . $name . '/' . $stagingName;
+            if (is_file($staging . '/backup/' . AUTO_UPDATE_BACKUP_COMPLETE_FILE) && apiFileVersion($staging . '/backup/api.php') === $name) {
+                return array('version' => $name, 'staging' => $staging);
+            }
+        }
+    }
+    return null;
+}
+
+/**
+ * The health check an update cut off after its api.php was in never finished, run now: true when the
+ * installed version failed it and was rolled back to the backup the old version's folder still holds.
+ */
+function autoUpdateRecoverInterrupted(Database &$database, $root, $installed)
+{
+    $previous = autoUpdatePreviousBackup($root, $installed);
+    if ($previous === null) {
+        return false;
+    }
+    $healthUrl = autoUpdateHealthUrl();
+    $problem = $healthUrl === null
+        ? 'the script URL of this site is not known, so the update could not be checked'
+        : autoUpdateHealthProblem($healthUrl, $installed, $previous['version']);
+    if ($problem === null) {
+        return false;
+    }
+    // The connection may have closed during the health check: no file changes unless the lock is still this request's.
+    autoUpdateOnLiveConnection($database, function () {
+    });
+    autoUpdateRollBack($database, $root, $installed, $previous['version'], $previous['staging'], $problem);
+    return true;
+}
+
+/**
  * Installs the latest published release when it is newer than the installed version. The nudge only starts
  * it: $tagHint never names what is installed, it only tells when GitHub's answer may be a stale one.
  */
-function runAutoUpdate(Database $database, $tagHint)
+function runAutoUpdate(Database &$database, $tagHint)
 {
     error_log('smartCARS: auto-update started');
     $version = null;
@@ -818,9 +898,18 @@ function runAutoUpdate(Database $database, $tagHint)
         if ($running !== $installed) {
             throw new AutoUpdateFailure('version ' . $running . ' was asked to update while ' . $installed . ' is installed');
         }
-        autoUpdateCleanLeftovers($root, $installed);
         // An update cut off after its api.php was in left its release, now the installed one, remembered.
         $state = autoUpdateRolledBackRelease($database);
+        if ($state['rolledBackVersion'] === $installed) {
+            if (strpos((string) $state['rolledBackReason'], AUTO_UPDATE_ROLLBACK_FAILED_PREFIX) === 0) {
+                $version = $installed;
+                throw new AutoUpdateFailure('the rollback of this release failed earlier, copy the module\'s files again by hand');
+            }
+            if ($state['rolledBackReason'] === AUTO_UPDATE_INTERRUPTED_REASON && autoUpdateRecoverInterrupted($database, $root, $installed)) {
+                return;
+            }
+        }
+        autoUpdateCleanLeftovers($root, $installed);
         if ($state['rolledBackVersion'] === $installed) {
             autoUpdateSaveState($database, array('rolledBackVersion' => null, 'rolledBackReason' => null));
         }
