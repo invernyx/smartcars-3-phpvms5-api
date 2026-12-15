@@ -844,14 +844,20 @@ function autoUpdateRollBack(Database &$database, $root, $version, $previous, $st
 function autoUpdatePreviousBackup($root, $installed)
 {
     foreach (autoUpdateFolderNames($root, AUTO_UPDATE_VERSION_FOLDER_PATTERN) as $name) {
-        if ($name === $installed) {
-            continue;
+        $backup = $name === $installed ? null : autoUpdateBackupIn($root, $name);
+        if ($backup !== null) {
+            return $backup;
         }
-        foreach (autoUpdateFolderNames($root . '/' . $name, AUTO_UPDATE_STAGING_PATTERN) as $stagingName) {
-            $staging = $root . '/' . $name . '/' . $stagingName;
-            if (is_file($staging . '/backup/' . AUTO_UPDATE_BACKUP_COMPLETE_FILE) && apiFileVersion($staging . '/backup/api.php') === $name) {
-                return array('version' => $name, 'staging' => $staging);
-            }
+    }
+    return null;
+}
+
+function autoUpdateBackupIn($root, $version)
+{
+    foreach (autoUpdateFolderNames($root . '/' . $version, AUTO_UPDATE_STAGING_PATTERN) as $stagingName) {
+        $staging = $root . '/' . $version . '/' . $stagingName;
+        if (is_file($staging . '/backup/' . AUTO_UPDATE_BACKUP_COMPLETE_FILE) && apiFileVersion($staging . '/backup/api.php') === $version) {
+            return array('version' => $version, 'staging' => $staging);
         }
     }
     return null;
@@ -859,14 +865,10 @@ function autoUpdatePreviousBackup($root, $installed)
 
 /**
  * The health check an update cut off after its api.php was in never finished, run now: true when the
- * installed version failed it and was rolled back to the backup the old version's folder still holds.
+ * installed version failed it and was rolled back to $previous, the backup the old version's folder still holds.
  */
-function autoUpdateRecoverInterrupted(Database &$database, $root, $installed)
+function autoUpdateRecoverInterrupted(Database &$database, $root, $installed, array $previous)
 {
-    $previous = autoUpdatePreviousBackup($root, $installed);
-    if ($previous === null) {
-        return false;
-    }
     $healthUrl = autoUpdateHealthUrl();
     // Never rolled back unchecked: it is kept, with its backup and its marker, until it can be checked.
     if ($healthUrl === null) {
@@ -890,7 +892,7 @@ function autoUpdateRecoverInterrupted(Database &$database, $root, $installed)
  */
 function autoUpdateFinishInterrupted(Database &$database, $root, $installed, array $previous, $isRemembered)
 {
-    if (autoUpdateRecoverInterrupted($database, $root, $installed)) {
+    if (autoUpdateRecoverInterrupted($database, $root, $installed, $previous)) {
         return;
     }
     autoUpdateOnLiveConnection($database, function () {
@@ -925,8 +927,8 @@ function runAutoUpdate(Database &$database, $tagHint)
         }
         // A leftover version folder still answers ?v=: its code must not clean up or switch the installed one,
         // unless it holds the backup of an update to the installed one that was cut off (api.php sends it the nudge).
-        $previous = $running === $installed ? null : autoUpdatePreviousBackup($root, $installed);
-        if ($running !== $installed && ($previous === null || $previous['version'] !== $running)) {
+        $previous = $running === $installed ? null : autoUpdateBackupIn($root, $running);
+        if ($running !== $installed && $previous === null) {
             throw new AutoUpdateFailure('version ' . $running . ' was asked to update while ' . $installed . ' is installed');
         }
         // An update cut off after its api.php was in left its release, now the installed one, remembered.
@@ -941,9 +943,10 @@ function runAutoUpdate(Database &$database, $tagHint)
             autoUpdateFinishInterrupted($database, $root, $installed, $previous, $isRemembered);
             return;
         }
-        if ($isRemembered && $state['rolledBackReason'] === AUTO_UPDATE_INTERRUPTED_REASON) {
+        $interruptedBackup = $isRemembered && $state['rolledBackReason'] === AUTO_UPDATE_INTERRUPTED_REASON ? autoUpdatePreviousBackup($root, $installed) : null;
+        if ($interruptedBackup !== null) {
             $version = $installed;
-            if (autoUpdateRecoverInterrupted($database, $root, $installed)) {
+            if (autoUpdateRecoverInterrupted($database, $root, $installed, $interruptedBackup)) {
                 return;
             }
             $version = null;

@@ -708,6 +708,67 @@ printf '<?php\nsmartcarsBrokenRelease();\n' > "$MODULE_ROOT/$NEXT/handlers/phpvm
 run_update "v$NEXT"
 expect_rolled_back "$before" 'the health check answered 500$'
 
+check "after a failed rollback, the new release copied by hand with the old version's folder deleted and the marker cleared is kept"
+restore_module
+reset_auto_update
+cut_off_after_switch 'ROLLBACK FAILED: the health check answered 500'
+rm -rf "${MODULE_ROOT:?}/$CURRENT"
+sql 'UPDATE smartCARS3_AutoUpdate SET rolledBackVersion = NULL, rolledBackReason = NULL WHERE id = 1'
+expect_served "$NEXT"
+run_update "v$NEXT"
+expect_result "$NEXT" 'skipped: already installed'
+expect_no_leftovers "$NEXT"
+expect_served "$NEXT"
+
+# The state of cut_off_after_switch changed by $1, a command: api.php must not send GET / or the nudge to the old version,
+# and the installed version's own next nudge checks it and removes the old folder.
+expect_not_routed_to_old() {
+    restore_module
+    reset_auto_update
+    cut_off_after_switch 'interrupted before the health check ended'
+    eval "$1"
+    expect_served "$NEXT"
+    run_update "v$NEXT"
+    expect_result "$NEXT" 'skipped: already installed'
+    [ "$(rolled_back)" = '-|-' ] || fail "the installed release is still remembered as rolled back: $(rolled_back)"
+    expect_no_leftovers "$NEXT"
+    expect_served "$NEXT"
+}
+
+check "a staging without its completed backup (as an old version killed just after retiring it leaves) is not routed to: the installed version cleans up"
+expect_not_routed_to_old 'rm "$staging/backup/complete"'
+
+backup_serves_another_version() {
+    sed -i "s/\$defaultVersion = '$CURRENT';/\$defaultVersion = '$LOWER_VERSION';/" "$staging/backup/api.php"
+}
+
+check "a backup whose api.php serves another version is not routed to: the installed version cleans up"
+expect_not_routed_to_old backup_serves_another_version
+
+check "an old version folder without its module.php or its capabilities.php is not routed to: the installed version checks and cleans up"
+expect_not_routed_to_old 'rm "$MODULE_ROOT/$CURRENT/handlers/phpvms5/assets/module.php"'
+expect_not_routed_to_old 'rm "$MODULE_ROOT/$CURRENT/handlers/phpvms5/assets/capabilities.php"'
+
+check "with a second, unservable version folder holding a backup, the routed old version still recovers from its own backup"
+restore_module
+reset_auto_update
+cut_off_after_switch 'interrupted before the health check ended'
+cp -a "$PRISTINE/$CURRENT" "$MODULE_ROOT/$LOWER_VERSION"
+rm "$MODULE_ROOT/$LOWER_VERSION/handlers/phpvms5/assets/module.php"
+lower_staging="$MODULE_ROOT/$LOWER_VERSION/.update-00000000000000ff"
+mkdir -p "$lower_staging/backup"
+sed "s/\$defaultVersion = '$CURRENT';/\$defaultVersion = '$LOWER_VERSION';/" "$PRISTINE/api.php" > "$lower_staging/backup/api.php"
+touch "$lower_staging/backup/complete"
+chmod -R a+rwX "$MODULE_ROOT/$LOWER_VERSION"
+expect_served "$CURRENT"
+run_update "v$NEXT"
+expect_result "$NEXT" installed
+[ ! -e "$MODULE_ROOT/$CURRENT" ] || fail "the old version folder was kept: $(module_listing)"
+fake_release "v$NEXT"
+run_update "v$NEXT"
+expect_result "$NEXT" 'skipped: already installed'
+expect_no_leftovers "$NEXT"
+
 check "an update cut off before the new api.php was in: the next nudge puts the replaced files back and removes the new folder"
 restore_module
 reset_auto_update
