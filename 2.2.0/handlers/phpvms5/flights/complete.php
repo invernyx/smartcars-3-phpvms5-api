@@ -34,10 +34,11 @@ function decodedFiling(array $input)
 
 function filedPirepData($pilotID, array $input, $flightLog, $flightType, $userAgent, $route)
 {
+    $totalMinutes = (int) round($input['flightTime'] * 60);
     return array(
         'pilotid' => $pilotID,
         'route' => $route,
-        'flighttime' => sprintf('%01d:%02d', floor($input['flightTime']), round($input['flightTime'] * 60) % 60),
+        'flighttime' => sprintf('%d:%02d', intdiv($totalMinutes, 60), $totalMinutes % 60),
         'landingrate' => round($input['landingRate']),
         'submitdate' => date('Y-m-d H:i:s'),
         'fuelused' => $input['fuelUsed'],
@@ -47,6 +48,14 @@ function filedPirepData($pilotID, array $input, $flightLog, $flightType, $userAg
         'log' => implode('*', explode("\n", $flightLog)),
         'comment' => isset($input['comments']) && is_string($input['comments']) ? $input['comments'] : ''
     );
+}
+
+function storeFlightData(Database $database, $pilotID, $pirepID, array $locationData, array $flightData)
+{
+    if (runModuleStatement($database, 'INSERT INTO smartCARS3_FlightData (pilotID, pirepID, locations, log) VALUES (?, ?, ?, ?)', array($pilotID, $pirepID, gzencode(json_encode($locationData)), gzencode(json_encode($flightData)))))
+        return true;
+    error_log('smartCARS: the flight data of PIREP ' . intval($pirepID) . ' could not be stored, its positions are kept');
+    return false;
 }
 
 function isFiledPirep(Database $database, $pirepId, $pilotID, array $data, $lastPirepId)
@@ -168,9 +177,8 @@ function completeBookedFlight(Database $database, array $pilot, $pilotID, array 
         if ($route['notes'] === CHARTER_FLIGHT_NOTES)
             runModuleStatement($database, 'DELETE FROM ' . dbPrefix . 'schedules WHERE id=?', array($bids[0]['routeid']));
 
-        if ($isNewPirep)
-            runModuleStatement($database, 'INSERT INTO smartCARS3_FlightData (pilotID, pirepID, locations, log) VALUES (?, ?, ?, ?)', array($pilotID, $pirepID, gzencode(json_encode($locationData)), gzencode(json_encode($flightData))));
-        runModuleStatement($database, 'DELETE FROM smartCARS3_OngoingFlights WHERE pilotID=? AND bidID=?', array($pilotID, $bidID));
+        if (!$isNewPirep || storeFlightData($database, $pilotID, $pirepID, $locationData, $flightData))
+            runModuleStatement($database, 'DELETE FROM smartCARS3_OngoingFlights WHERE pilotID=? AND bidID=?', array($pilotID, $bidID));
         return $pirepID;
     });
 }
@@ -344,9 +352,8 @@ function completeFreeFlight(Database $database, array $pilot, $pilotID, array $f
             error_log('smartCARS: the locations of flight ' . $row['uuid'] . ' could not be read');
             $locationData = array();
         }
-        if ($isNewPirep)
-            runModuleStatement($database, 'INSERT INTO smartCARS3_FlightData (pilotID, pirepID, locations, log) VALUES (?, ?, ?, ?)', array($pilotID, $pirepID, gzencode(json_encode($locationData)), gzencode(json_encode($flightData))));
-        runModuleStatement($database, 'DELETE FROM smartCARS3_OngoingFlights WHERE pilotID=? AND uuid=?', array($pilotID, $row['uuid']));
+        if (!$isNewPirep || storeFlightData($database, $pilotID, $pirepID, $locationData, $flightData))
+            runModuleStatement($database, 'DELETE FROM smartCARS3_OngoingFlights WHERE pilotID=? AND uuid=?', array($pilotID, $row['uuid']));
         return $pirepID;
     });
 }

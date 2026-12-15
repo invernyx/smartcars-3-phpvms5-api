@@ -11,8 +11,17 @@ update_body() {
 }
 
 complete_body() {
-    local bid="$1" log="${2:-$(b64 $'Boarding\nLanded')}" data="${3:-$(b64 '[{"event":"landed"}]')}"
-    jq -nc --argjson bid "$bid" --arg log "$log" --arg data "$data" '{bidID: $bid, aircraft: 1, remainingLoad: 120, flightTime: 1.25, landingRate: -150, fuelUsed: 3500, route: ["DCT"], flightLog: $log, flightData: $data, comments: ""}'
+    local bid="$1" log="${2:-$(b64 $'Boarding\nLanded')}" data="${3:-$(b64 '[{"event":"landed"}]')}" hours="${4:-1.25}"
+    jq -nc --argjson bid "$bid" --arg log "$log" --arg data "$data" --argjson hours "$hours" '{bidID: $bid, aircraft: 1, remainingLoad: 120, flightTime: $hours, landingRate: -150, fuelUsed: 3500, route: ["DCT"], flightLog: $log, flightData: $data, comments: ""}'
+}
+
+# One argument holds at most 128 KiB on Linux, so a long body goes to curl as a file.
+post_file() {
+    : > /tmp/check-body
+    mark_log
+    STATUS=$(curl -s -o /tmp/check-body -w '%{http_code}' -X POST -H 'Content-Type: application/json' \
+        -H "Authorization: Bearer $3" --data-binary "@$2" "$MODULE_URL/$1")
+    BODY=$(cat /tmp/check-body)
 }
 
 pirep_count() {
@@ -224,6 +233,70 @@ expect_status 200
 if [ "$(sql "SELECT COUNT(*) FROM phpvms_bids WHERE bidid = $raced_first_leg")" != 0 ]; then
     fail "the bid $raced_first_leg filed by the other request was booked again"
 fi
+
+check "files 0.99333 h as 1:00 and 1.999 h as 2:00"
+for rounding in 0.99333:01:00:00 1.999:02:00:00; do
+    sql "UPDATE phpvms_pireps SET submitdate = submitdate - INTERVAL 1 DAY"
+    rounding_bid=$(book 1 2)
+    request POST flights/complete "$(complete_body "$rounding_bid" "" "" "${rounding%%:*}")" "$session"
+    expect_status 200
+    stamp=$(sql "SELECT flighttime_stamp FROM phpvms_pireps WHERE pirepid = $(printf '%s' "$BODY" | jq -r .pirepID)")
+    [ "$stamp" = "${rounding#*:}" ] || fail "${rounding%%:*} h is filed as $stamp, expected ${rounding#*:}"
+done
+
+check "keeps the positions when the flight data cannot be stored"
+sql "UPDATE phpvms_pireps SET submitdate = submitdate - INTERVAL 1 DAY"
+kept_bid=$(book 1 2)
+request POST flights/update "$(update_body "$kept_bid")" "$session"
+sql "CREATE TRIGGER smartcars_check_refuse_flight_data BEFORE INSERT ON smartCARS3_FlightData FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'refused by the check'"
+request POST flights/complete "$(complete_body "$kept_bid")" "$session"
+sql "DROP TRIGGER smartcars_check_refuse_flight_data"
+expect_status 200
+expect_json .pirepID "$(sql "SELECT MAX(pirepid) FROM phpvms_pireps WHERE pilotid = 1 AND flightnum = '200'")"
+expect_log "the flight data of PIREP $(printf '%s' "$BODY" | jq -r .pirepID) could not be stored"
+if [ "$(sql "SELECT COUNT(*) FROM smartCARS3_OngoingFlights WHERE pilotID = 1 AND bidID = $kept_bid")" != 1 ]; then
+    fail "the flight's positions were removed"
+fi
+
+check "keeps a free flight's positions when its flight data cannot be stored"
+set_module_config "'freeFlights' => true"
+free_session=$(login 1 password)
+request POST flights/free/start '{"flightNumber":"VMS960","departure":"KJFK","arrival":"KBOS"}' "$free_session"
+free_uuid=$(printf '%s' "$BODY" | jq -r .trackingID)
+request POST flights/update "$(jq -nc --arg uuid "$free_uuid" '{uuid: $uuid, timeRemaining: 0.5, latitude: 41.5, longitude: -72.0, heading: 45, altitude: 12000, groundSpeed: 300, distanceRemaining: 90, route: ["DCT"], phase: "cruise", network: "offline"}')" "$free_session"
+sql "CREATE TRIGGER smartcars_check_refuse_flight_data BEFORE INSERT ON smartCARS3_FlightData FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'refused by the check'"
+request POST flights/complete "$(complete_body 0 | jq -c --arg uuid "$free_uuid" 'del(.bidID, .aircraft) + {uuid: $uuid}')" "$free_session"
+sql "DROP TRIGGER smartcars_check_refuse_flight_data"
+expect_status 200
+expect_log "the flight data of PIREP $(printf '%s' "$BODY" | jq -r .pirepID) could not be stored"
+if [ "$(sql "SELECT COUNT(*) FROM smartCARS3_OngoingFlights WHERE pilotID = 1 AND uuid = '$free_uuid'")" != 1 ]; then
+    fail "the flight's positions were removed"
+fi
+clear_module_config
+
+check "stores a long flight's data"
+sql "UPDATE phpvms_pireps SET submitdate = submitdate - INTERVAL 1 DAY"
+long_bid=$(book 1 2)
+request POST flights/update "$(update_body "$long_bid")" "$session"
+long_flight=$(mktemp -d)
+head -c 75000 /dev/urandom | base64 | tr -d '\n' > "$long_flight/message"
+jq -nc --rawfile message "$long_flight/message" '[{eventTimestamp: "10:00", message: $message}]' | base64 | tr -d '\n' > "$long_flight/data"
+complete_body "$long_bid" | jq -c --rawfile data "$long_flight/data" '.flightData = $data' > "$long_flight/body"
+post_file flights/complete "$long_flight/body" "$session"
+expect_status 200
+long_pirep=$(printf '%s' "$BODY" | jq -r .pirepID)
+if [ "$(sql "SELECT LENGTH(log) > 65535 FROM smartCARS3_FlightData WHERE pirepID = $long_pirep")" != 1 ]; then
+    fail "the stored flight data is not over 64 KiB: $(sql "SELECT LENGTH(log) FROM smartCARS3_FlightData WHERE pirepID = $long_pirep")"
+fi
+request GET "pireps/details?id=$long_pirep" "" "$session"
+expect_status 200
+if [ "$(printf '%s' "$BODY" | jq -r '.flightData[0].message')" != "$(cat "$long_flight/message")" ]; then
+    fail "pireps/details does not answer the flight data as filed"
+fi
+if [ "$(sql "SELECT COUNT(*) FROM smartCARS3_OngoingFlights WHERE pilotID = 1 AND bidID = $long_bid")" != 0 ]; then
+    fail "the flight's positions were not removed"
+fi
+rm -rf "$long_flight"
 
 check "a database error after the PIREP is filed still answers the PIREP"
 sql "UPDATE phpvms_pireps SET submitdate = submitdate - INTERVAL 1 DAY"
