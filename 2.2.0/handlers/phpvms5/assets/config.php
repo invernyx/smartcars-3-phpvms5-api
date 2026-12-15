@@ -23,7 +23,8 @@ function moduleConfig()
 
 /**
  * Copies the sample next to the site file and links it into place, so a request never includes a copy
- * cut short (a full disk, another request copying at the same time). An existing site file is never replaced.
+ * cut short (a full disk, another request copying at the same time). Where link() works, a site file written
+ * meanwhile is never replaced.
  */
 function placeSampleConfig($samplePath, $sitePath)
 {

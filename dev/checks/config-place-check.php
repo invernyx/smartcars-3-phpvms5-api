@@ -42,6 +42,7 @@ copy($samplePath, $temporaryPath);
 $answer['overNothing'] = array(
     'isPlaced' => placeWithoutReplacing($temporaryPath, $sitePath),
     'isSample' => file_get_contents($sitePath) === file_get_contents($samplePath),
+    'isTemporaryKept' => file_exists($temporaryPath),
 );
 @unlink($temporaryPath);
 unlink($sitePath);

@@ -116,6 +116,8 @@ expect_json '.overExisting.isPlaced' false
 expect_json '.overExisting.site' site
 expect_json '.overNothing.isPlaced' true
 expect_json '.overNothing.isSample' true
+# Only a hard link leaves both names: the dev host takes the link() path, not the rename() fallback.
+expect_json '.overNothing.isTemporaryKept' true
 expect_json '.sampleOverExisting.site' site
 expect_json '.sampleOverExisting.files' smartcars-config.php,smartcars-config.sample.php
 expect_json '.sampleOverNothing.isSample' true
