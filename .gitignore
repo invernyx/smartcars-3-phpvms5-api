@@ -4,3 +4,10 @@ ftp-sync.json
 test.py
 .idea/
 .DS_Store
+smartcars-config.php
+dev/.phpvms/
+dist/
+dev/airline-test-private.pem
+dev/airline-test-key.pem
+dev/nudge-test-private.pem
+dev/nudge-test-key.pem

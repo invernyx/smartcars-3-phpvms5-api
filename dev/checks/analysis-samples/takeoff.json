@@ -1,0 +1,4 @@
+{
+  "payload": "{\"version\":1,\"kind\":\"takeoff\",\"pilot\":{\"kind\":\"airline\",\"id\":1},\"communityId\":0,\"trackingId\":\"AnTrack00001\",\"level\":\"full\",\"computedAt\":1765500000000,\"analysis\":{\"source\":\"signed-takeoff\",\"rotation\":{}}}",
+  "signature": "gTanMEqABgOlZytWjWA1nj9nraUpeu4mH6t424bls5NeAuV9WY7CmI87LtgcmtQdqv/JRuCCd6PTQy2rzjAdSWbkVayDEdoLoJavHBjyN6Adzn4dGThhCNU8pwWXHGPP8ScrnoUcIf8VPH0RC0+usHORQ7wt+ZGRsrJSbRz/5ZiZhjUtEYE6BhjQPyCDmKSMRiDhRflosFsCeLM2DFQqBljCR/dG0qvW18ub/kZFYR77C2iTjV/Xt+f0BDY7eBapND8PpTAu214sH7TZubAe/cS40725/Vc3bfN52lMtTzXXujnWJCySgIqpD9zRhjzPz1vquOcdEK+y57dbwbKcvUmYdqt+l5SyfKLVp2/i+zSqNCu/8w/gBcTda9U04paOWCjKuU9qqIVAAYyh4DTf6ooVc3OH4kEE2wVMEFlt271rd1jeZSTDhvzxe0rdg8nBGB7ZZu6lcNaI1MHe4htlJa2NJZJoC4A7A3DQzUtSEXUkSimITDE6Ji/4j4zAVVYH"
+}

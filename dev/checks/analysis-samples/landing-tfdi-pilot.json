@@ -1,0 +1,4 @@
+{
+  "payload": "{\"version\":1,\"kind\":\"landing\",\"pilot\":{\"kind\":\"tfdi\",\"id\":99},\"communityId\":0,\"trackingId\":\"AnTrack00001\",\"level\":\"full\",\"computedAt\":1765500000000,\"analysis\":{\"touchdown\":{\"rateFpm\":-142.666},\"overall\":\"Butter\",\"source\":\"signed\",\"airport\":\"Cura\u00e7ao\",\"flags\":{}}}",
+  "signature": "oQ0lPdDdDrcctg/oD/h5M477PDGNSWixYk1GNYBU893/+CtQYRrfjYJHcNSwzS6OkgRquB4RI0HnTFqJeGMqMh0c+3OvJKp+bR8Zrp4yf1jc8txKBbizRozdwKWaERGmRpTRWUtJf54UVNqapRNUsbqEy8ernZW64YrKS4i3zepVOO8Gf9Gi544jZhMEKy/QjMZcf0G26NkvqOxavtDzmsKArm5ohlD31EVwza3dFr+AieWXmlS5UWo5Wi5USjLZs75flVFe9Fgz/eHG03dnHVamSHVGJjkQvAUb3FinMbmIA7/L9xXrvsRXJECK1HUO1Z7u9EEnQin1PvaRTPg2VlKSAPHS5zkN9gWx8MncC802caYFJBGolPsfB+LeCYUvqEnK+tXMcIPDuEvnSSqdX39gAv5BfiUfL/CyEuMULxYwJzC2xFNX2mz22TDhBWB7AevScpJtY+DcPo5OQGzeOfIAeLFir9zKdw9X6+DOZHTHosfW45eoJllilJ6ClSCy"
+}

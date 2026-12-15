@@ -1,0 +1,89 @@
+name: smartcars-phpvms5-dev
+
+services:
+  db:
+    image: mysql:5.7
+    platform: linux/amd64
+    command: ["--sql-mode=", "--character-set-server=utf8"]
+    environment:
+      MYSQL_ROOT_PASSWORD: root
+      MYSQL_DATABASE: phpvms
+      MYSQL_USER: phpvms
+      MYSQL_PASSWORD: phpvms
+    volumes:
+      - ./.phpvms/site/install/sql/install.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+      - ./.phpvms/site/install/fixtures/install.sql:/docker-entrypoint-initdb.d/02-fixtures.sql:ro
+      - ./seed.sql:/docker-entrypoint-initdb.d/03-seed.sql:ro
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-proot", "--silent"]
+      interval: 2s
+      timeout: 5s
+      retries: 90
+
+  web:
+    build:
+      context: .
+      args:
+        PHP_VERSION: ${PHP_VERSION:-7.0}
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${WEB_PORT:-8085}:80"
+    # A module folder on the container's own file system, where a folder's mode binds the web server (dev/checks/locked-module.php).
+    tmpfs:
+      - /var/www/html/smartcars-locked:mode=1777
+    volumes:
+      - ./.phpvms/site:/var/www/html
+      # The module's files are a copy dev/sync-module.sh writes (setup.sh and check.sh run it), writable as on a real site.
+      # The same folder again, read-only: a module that cannot update itself.
+      - ./.phpvms/site/smartcars:/var/www/html/smartcars-readonly:ro
+      # The dev test key for signed sample analyses, beside smartcars-config.php; the release archive never holds it.
+      - ./analysis-test-key.pem:/var/www/html/smartcars/smartcars-analysis-test-key.pem:ro
+      # The dev test key for signed requests, trusted as airline-dev-test; its private half signs the checks' requests.
+      - ./airline-test-key.pem:/var/www/html/smartcars/smartcars-airline-test-key.pem:ro
+      - ./airline-test-private.pem:/var/www/dev-keys/airline-test-private.pem:ro
+      # The dev test key for update nudges, in both module folders; its private half signs the checks' nudges.
+      - ./nudge-test-key.pem:/var/www/html/smartcars/smartcars-nudge-test-key.pem:ro
+      - ./nudge-test-key.pem:/var/www/html/smartcars-readonly/smartcars-nudge-test-key.pem:ro
+      - ./nudge-test-private.pem:/var/www/dev-keys/nudge-test-private.pem:ro
+      - ./checks/sign-nudge.php:/var/www/html/smartcars-dev/sign-nudge.php:ro
+      - ./checks/module-verifier-samples-check.php:/var/www/html/smartcars-dev/module-verifier-samples-check.php:ro
+      - ./checks/module-verifier-samples:/var/www/module-verifier-samples:ro
+      # The fake GitHub the dev site's updater reads releases from, and the test releases dev/build-test-releases.sh builds for it.
+      - ./checks/fake-github.php:/var/www/html/smartcars-dev/fake-github.php:ro
+      - ./checks/auto-update-source-check.php:/var/www/html/smartcars-dev/auto-update-source-check.php:ro
+      - ./.phpvms/releases:/var/www/releases:ro
+      - ./checks/locked-module.php:/var/www/html/smartcars-dev/locked-module.php:ro
+      - ./checks/sign-request.php:/var/www/html/smartcars-dev/sign-request.php:ro
+      - ./checks/airline-samples-check.php:/var/www/html/smartcars-dev/airline-samples-check.php:ro
+      - ./checks/script-url-check.php:/var/www/html/smartcars-dev/script-url-check.php:ro
+      - ./checks/config-place-check.php:/var/www/html/smartcars-dev/config-place-check.php:ro
+      - ./checks/nonce-check.php:/var/www/html/smartcars-dev/nonce-check.php:ro
+      - ./checks/core-register.php:/var/www/html/smartcars-dev/core-register.php:ro
+      - ./checks/airline-samples:/var/www/airline-samples:ro
+      - ./.phpvms/overrides:/var/www/overrides:ro
+      - ./.phpvms/logs:/var/www/logs
+
+  checks:
+    build:
+      context: .
+      dockerfile_inline: |
+        FROM alpine:3.20
+        RUN apk add --no-cache bash curl jq mysql-client
+    profiles: ["checks"]
+    depends_on:
+      web:
+        condition: service_started
+    entrypoint: ["bash", "/checks/run.sh"]
+    environment:
+      MODULE_URL: http://web/smartcars/api/phpvms5
+    volumes:
+      - ./checks:/checks:ro
+      - ./seed.sql:/seed.sql:ro
+      - ./.phpvms/overrides:/overrides
+      - ./.phpvms/site/smartcars:/module-root
+      - ./.phpvms/logs:/logs:ro
+      - ./.phpvms/releases:/releases:ro
+      # registration.sh drops a phpVMS module listening to the registration events here for its own run.
+      - ./.phpvms/site/core/modules:/site-modules
