@@ -58,12 +58,25 @@ function storeFlightData(Database $database, $pilotID, $pirepID, array $location
     return false;
 }
 
+// A duplicate keeps the earlier PIREP's data. Positions that could not be read (null) stay for a manual repair,
+// but the flight log, which only this request holds, is stored anyway.
+function arePositionsStored(Database $database, $pilotID, $pirepID, $isNewPirep, $locationData, array $flightData)
+{
+    if (!$isNewPirep)
+        return true;
+    $isStored = storeFlightData($database, $pilotID, $pirepID, $locationData === null ? array() : $locationData, $flightData);
+    return $isStored && $locationData !== null;
+}
+
+// Answers null when the PIREP could not be read.
 function isFiledPirep(Database $database, $pirepId, $pilotID, array $data, $lastPirepId)
 {
     if ($lastPirepId !== null && $pirepId <= $lastPirepId)
         return false;
     $rows = fetchAfterFiling($database, 'SELECT pilotid, code, flightnum, depicao, arricao FROM ' . dbPrefix . 'pireps WHERE pirepid = ?', array($pirepId));
-    if ($rows === null || $rows === array())
+    if ($rows === null)
+        return null;
+    if ($rows === array())
         return false;
     $pirep = $rows[0];
     return intval($pirep['pilotid']) === intval($pilotID)
@@ -73,7 +86,8 @@ function isFiledPirep(Database $database, $pirepId, $pilotID, array $data, $last
         && strtoupper($pirep['arricao']) === strtoupper($data['arricao']);
 }
 
-// Answers array(pirepID, isNewPirep), or null when phpVMS answered an id that is not this filing's PIREP.
+// Answers array(pirepID, isNewPirep), or null when phpVMS answered an id that is not this filing's PIREP; refuses
+// pirep_unconfirmed when that PIREP could not be read back.
 function filePirep(Database $database, $pilotID, array $data)
 {
     $lastPirep = fetchAfterFiling($database, 'SELECT MAX(pirepid) AS pirepid FROM ' . dbPrefix . 'pireps', array());
@@ -86,7 +100,13 @@ function filePirep(Database $database, $pilotID, array $data)
     if (PIREPData::$pirepid !== null) {
         $pirepId = intval(PIREPData::$pirepid);
         // phpVMS ignores its INSERT's failure and answers the connection's previous insert id, which may be another table's or another pilot's PIREP.
-        if (!isFiledPirep($database, $pirepId, $pilotID, $data, $lastPirepId)) {
+        $isFiled = isFiledPirep($database, $pirepId, $pilotID, $data, $lastPirepId);
+        if ($isFiled === null) {
+            // The PIREP may be in: giving the bid back or leaving the flight open would let a retry file it twice.
+            error_log('smartCARS: phpVMS answered PIREP ' . $pirepId . ' for a filing of pilot ' . intval($pilotID) . ' (' . $data['code'] . $data['flightnum'] . ') but it could not be checked, the flight is left as it is');
+            refuse(500, 'The PIREP may have been filed, check the PIREPs before filing again', 'pirep_unconfirmed');
+        }
+        if (!$isFiled) {
             error_log('smartCARS: phpVMS answered PIREP ' . $pirepId . ' for a filing of pilot ' . intval($pilotID) . ' (' . $data['code'] . $data['flightnum'] . ') that it did not insert');
             return null;
         }
@@ -167,17 +187,15 @@ function completeBookedFlight(Database $database, array $pilot, $pilotID, array 
         restoreRemovedBids($database, $otherBids, $route['code'], $route['flightnum'], $pirepID);
 
         $locationData = fetchAfterFiling($database, 'SELECT heading, latitude, longitude FROM smartCARS3_OngoingFlights WHERE pilotID=? AND bidID=? ORDER BY timestamp DESC', array($pilotID, $bidID));
-        if ($locationData === null) {
-            error_log('smartCARS: the locations of bid ' . $bidID . ' could not be read');
-            $locationData = array();
-        }
+        if ($locationData === null)
+            error_log('smartCARS: the locations of bid ' . $bidID . ' could not be read, its positions are kept');
 
         runModuleStatement($database, 'DELETE FROM smartCARS3_BidAircraft WHERE bidid=?', array($bidID));
 
         if ($route['notes'] === CHARTER_FLIGHT_NOTES)
             runModuleStatement($database, 'DELETE FROM ' . dbPrefix . 'schedules WHERE id=?', array($bids[0]['routeid']));
 
-        if (!$isNewPirep || storeFlightData($database, $pilotID, $pirepID, $locationData, $flightData))
+        if (arePositionsStored($database, $pilotID, $pirepID, $isNewPirep, $locationData, $flightData))
             runModuleStatement($database, 'DELETE FROM smartCARS3_OngoingFlights WHERE pilotID=? AND bidID=?', array($pilotID, $bidID));
         return $pirepID;
     });
@@ -348,11 +366,9 @@ function completeFreeFlight(Database $database, array $pilot, $pilotID, array $f
         restoreRemovedBids($database, $otherBids, $code, $flightNumber, $pirepID);
 
         $locationData = fetchAfterFiling($database, 'SELECT heading, latitude, longitude FROM smartCARS3_OngoingFlights WHERE pilotID=? AND uuid=? ORDER BY timestamp DESC', array($pilotID, $row['uuid']));
-        if ($locationData === null) {
-            error_log('smartCARS: the locations of flight ' . $row['uuid'] . ' could not be read');
-            $locationData = array();
-        }
-        if (!$isNewPirep || storeFlightData($database, $pilotID, $pirepID, $locationData, $flightData))
+        if ($locationData === null)
+            error_log('smartCARS: the locations of flight ' . $row['uuid'] . ' could not be read, its positions are kept');
+        if (arePositionsStored($database, $pilotID, $pirepID, $isNewPirep, $locationData, $flightData))
             runModuleStatement($database, 'DELETE FROM smartCARS3_OngoingFlights WHERE pilotID=? AND uuid=?', array($pilotID, $row['uuid']));
         return $pirepID;
     });

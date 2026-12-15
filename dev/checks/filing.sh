@@ -28,6 +28,49 @@ pirep_count() {
     sql "SELECT COUNT(*) FROM phpvms_pireps WHERE pilotid = $1 AND code = 'VMS' AND flightnum = '$2'"
 }
 
+PIREP_LISTENER_DIR=/site-modules/SmartcarsCheckPirepListener
+UNCONFIRM_FLAG=/overrides/unconfirm-pirep
+
+remove_pirep_listener() {
+    rm -rf "$PIREP_LISTENER_DIR"
+    rm -f "$UNCONFIRM_FLAG"
+}
+
+FILING_PREVIOUS_EXIT_TRAP=$(trap -p EXIT)
+run_filing_exit_traps() {
+    remove_pirep_listener
+    if [ -n "$FILING_PREVIOUS_EXIT_TRAP" ]; then
+        eval "set -- ${FILING_PREVIOUS_EXIT_TRAP#trap -- }"
+        eval "$1"
+    fi
+}
+trap run_filing_exit_traps EXIT
+
+# A phpVMS add-on module for these checks only: while UNCONFIRM_FLAG exists it renames the PIREPs table away
+# once phpVMS has inserted the PIREP (pirep_filed), so the module cannot read back what phpVMS answered.
+install_pirep_listener() {
+    remove_pirep_listener
+    mkdir -p "$PIREP_LISTENER_DIR"
+    cat > "$PIREP_LISTENER_DIR/SmartcarsCheckPirepListener.php" <<'PHP'
+<?php
+class SmartcarsCheckPirepListener extends CodonModule
+{
+    public function __construct()
+    {
+        parent::__construct();
+        CodonEvent::addListener('SmartcarsCheckPirepListener', array('pirep_filed'));
+    }
+
+    public function EventListener($eventinfo)
+    {
+        if ($eventinfo[0] === 'pirep_filed' && file_exists('/var/www/overrides/unconfirm-pirep')) {
+            DB::query('RENAME TABLE ' . TABLE_PREFIX . 'pireps TO ' . TABLE_PREFIX . 'pireps_off');
+        }
+    }
+}
+PHP
+}
+
 # phpVMS answers a second PIREP for the same flight within PIREP_TIME_CHECK minutes with the first one;
 # the seed's PIREP 1 is VMS100, so move it out of that window.
 sql "UPDATE phpvms_pireps SET submitdate = submitdate - INTERVAL 1 DAY"
@@ -273,6 +316,82 @@ if [ "$(sql "SELECT COUNT(*) FROM smartCARS3_OngoingFlights WHERE pilotID = 1 AN
     fail "the flight's positions were removed"
 fi
 clear_module_config
+
+check "keeps the positions when they cannot be read, and still stores the flight log"
+sql "UPDATE phpvms_pireps SET submitdate = submitdate - INTERVAL 1 DAY"
+unread_bid=$(book 1 2)
+request POST flights/update "$(update_body "$unread_bid")" "$session"
+sql "ALTER TABLE smartCARS3_OngoingFlights CHANGE heading headingAway FLOAT NOT NULL"
+request POST flights/complete "$(complete_body "$unread_bid")" "$session"
+sql "ALTER TABLE smartCARS3_OngoingFlights CHANGE headingAway heading FLOAT NOT NULL"
+expect_status 200
+unread_pirep=$(printf '%s' "$BODY" | jq -r .pirepID)
+expect_json .pirepID "$(sql "SELECT MAX(pirepid) FROM phpvms_pireps WHERE pilotid = 1 AND flightnum = '200'")"
+expect_log "the locations of bid $unread_bid could not be read, its positions are kept"
+if [ "$(sql "SELECT COUNT(*) FROM smartCARS3_OngoingFlights WHERE pilotID = 1 AND bidID = $unread_bid")" != 1 ]; then
+    fail "the flight's positions were removed"
+fi
+if [ "$(sql "SELECT COUNT(*) FROM smartCARS3_FlightData WHERE pilotID = 1 AND pirepID = $unread_pirep")" != 1 ]; then
+    fail "the flight log of PIREP $unread_pirep was not stored"
+fi
+
+check "keeps a free flight's positions when they cannot be read, and still stores the flight log"
+set_module_config "'freeFlights' => true"
+free_session=$(login 1 password)
+# A free flight's positions are keyed (timestamp, pilot, bid 0): the row the check above kept would take this second's.
+sql "DELETE FROM smartCARS3_OngoingFlights WHERE pilotID = 1 AND bidID = 0"
+request POST flights/free/start '{"flightNumber":"VMS961","departure":"KJFK","arrival":"KBOS"}' "$free_session"
+free_uuid=$(printf '%s' "$BODY" | jq -r .trackingID)
+request POST flights/update "$(jq -nc --arg uuid "$free_uuid" '{uuid: $uuid, timeRemaining: 0.5, latitude: 41.5, longitude: -72.0, heading: 45, altitude: 12000, groundSpeed: 300, distanceRemaining: 90, route: ["DCT"], phase: "cruise", network: "offline"}')" "$free_session"
+sql "ALTER TABLE smartCARS3_OngoingFlights CHANGE heading headingAway FLOAT NOT NULL"
+request POST flights/complete "$(complete_body 0 | jq -c --arg uuid "$free_uuid" 'del(.bidID, .aircraft) + {uuid: $uuid}')" "$free_session"
+sql "ALTER TABLE smartCARS3_OngoingFlights CHANGE headingAway heading FLOAT NOT NULL"
+expect_status 200
+unread_pirep=$(printf '%s' "$BODY" | jq -r .pirepID)
+expect_log "the locations of flight $free_uuid could not be read, its positions are kept"
+if [ "$(sql "SELECT COUNT(*) FROM smartCARS3_OngoingFlights WHERE pilotID = 1 AND uuid = '$free_uuid'")" != 1 ]; then
+    fail "the flight's positions were removed"
+fi
+if [ "$(sql "SELECT COUNT(*) FROM smartCARS3_FlightData WHERE pilotID = 1 AND pirepID = $unread_pirep")" != 1 ]; then
+    fail "the flight log of PIREP $unread_pirep was not stored"
+fi
+clear_module_config
+
+check "a PIREP phpVMS filed but the module cannot read back answers pirep_unconfirmed and gives no bid back"
+sql "UPDATE phpvms_pireps SET submitdate = submitdate - INTERVAL 1 DAY"
+sql "DELETE FROM phpvms_bids WHERE pilotid = 1"
+install_pirep_listener
+unconfirmed_bid=$(book 1 2)
+unconfirmed_pireps=$(pirep_count 1 200)
+touch "$UNCONFIRM_FLAG"
+request POST flights/complete "$(complete_body "$unconfirmed_bid")" "$session"
+rm -f "$UNCONFIRM_FLAG"
+table_exists phpvms_pireps_off && sql "RENAME TABLE phpvms_pireps_off TO phpvms_pireps"
+expect_status 500
+expect_json .code pirep_unconfirmed
+expect_log "but it could not be checked"
+[ "$(pirep_count 1 200)" = $((unconfirmed_pireps + 1)) ] || fail "pilot 1 has $(pirep_count 1 200) VMS200 PIREPs, expected $((unconfirmed_pireps + 1))"
+[ "$(sql "SELECT COUNT(*) FROM phpvms_bids WHERE bidid = $unconfirmed_bid")" = 0 ] || fail "the bid $unconfirmed_bid was booked again"
+[ "$(sql "SELECT COUNT(*) FROM smartCARS3_FiledFlights WHERE bidID = $unconfirmed_bid")" = 0 ] || fail "the bid $unconfirmed_bid was recorded as filed"
+
+check "a free flight phpVMS filed but the module cannot read back answers pirep_unconfirmed and stays open"
+set_module_config "'freeFlights' => true"
+free_session=$(login 1 password)
+request POST flights/free/start '{"flightNumber":"VMS962","departure":"KJFK","arrival":"KBOS"}' "$free_session"
+free_uuid=$(printf '%s' "$BODY" | jq -r .trackingID)
+unconfirmed_pireps=$(pirep_count 1 962)
+touch "$UNCONFIRM_FLAG"
+request POST flights/complete "$(complete_body 0 | jq -c --arg uuid "$free_uuid" 'del(.bidID, .aircraft) + {uuid: $uuid}')" "$free_session"
+rm -f "$UNCONFIRM_FLAG"
+table_exists phpvms_pireps_off && sql "RENAME TABLE phpvms_pireps_off TO phpvms_pireps"
+expect_status 500
+expect_json .code pirep_unconfirmed
+[ "$(pirep_count 1 962)" = $((unconfirmed_pireps + 1)) ] || fail "pilot 1 has $(pirep_count 1 962) VMS962 PIREPs, expected $((unconfirmed_pireps + 1))"
+[ "$(sql "SELECT CONCAT(state, ':', IFNULL(pirepID, 'null')) FROM smartCARS3_Flights WHERE uuid = '$free_uuid'")" = open:null ] || fail "the flight's row is $(sql "SELECT CONCAT(state, ':', IFNULL(pirepID, 'null')) FROM smartCARS3_Flights WHERE uuid = '$free_uuid'")"
+[ "$(sql "SELECT COUNT(*) FROM smartCARS3_PirepData WHERE trackingID = '$free_uuid'")" = 0 ] || fail "the flight's PIREP data was recorded"
+[ "$(sql "SELECT COUNT(*) FROM phpvms_schedules WHERE notes = 'smartCARS Free Flight'")" = 0 ] || fail "the stand-in schedule was left"
+clear_module_config
+remove_pirep_listener
 
 check "stores a long flight's data"
 sql "UPDATE phpvms_pireps SET submitdate = submitdate - INTERVAL 1 DAY"

@@ -224,7 +224,7 @@ table_exists() {
 # A run interrupted while a check had a table renamed away leaves it under its scratch name.
 restore_renamed_tables() {
     local pair table scratch
-    for pair in phpvms_bids:phpvms_bids_off smartCARS3_Flights:smartCARS3_FlightsAway smartCARS3_Sessions:smartCARS3_SessionsAway smartCARS3_SignedNonces:smartCARS3_SignedNoncesAway smartCARS3_Tokens:smartCARS3_TokensAway; do
+    for pair in phpvms_bids:phpvms_bids_off phpvms_pireps:phpvms_pireps_off smartCARS3_Flights:smartCARS3_FlightsAway smartCARS3_Sessions:smartCARS3_SessionsAway smartCARS3_SignedNonces:smartCARS3_SignedNoncesAway smartCARS3_Tokens:smartCARS3_TokensAway; do
         table=${pair%%:*}
         scratch=${pair#*:}
         table_exists "$scratch" || continue
@@ -247,8 +247,16 @@ reset_fixtures() {
 set_config() {
     if [ ! -f "$OVERRIDES_FILE" ]; then
         echo '<?php' > "$OVERRIDES_FILE"
+# The same for a column a check renamed away.
+restore_renamed_columns() {
+    if [ "$(sql "SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'smartCARS3_OngoingFlights' AND COLUMN_NAME = 'headingAway'")" = 1 ]; then
+        sql "ALTER TABLE smartCARS3_OngoingFlights CHANGE headingAway heading FLOAT NOT NULL"
+    fi
+}
+
     fi
     echo "Config::Set('$1', $2);" >> "$OVERRIDES_FILE"
+    restore_renamed_columns
 }
 
 clear_config() {
