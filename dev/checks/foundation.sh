@@ -109,6 +109,18 @@ if [ -n "$(find /module-root -maxdepth 1 -name 'smartcars-config.php.*')" ]; the
     fail "a temporary copy was left: $(find /module-root -maxdepth 1 -name 'smartcars-config.php.*')"
 fi
 
+check "The sample config is linked into place only where no site config exists, and no temporary copy is left"
+MODULE_URL="${SIGNER_URL%/*}" request GET config-place-check.php?v=2.2.0
+expect_status 200
+expect_json '.overExisting.isPlaced' false
+expect_json '.overExisting.site' site
+expect_json '.overNothing.isPlaced' true
+expect_json '.overNothing.isSample' true
+expect_json '.sampleOverExisting.site' site
+expect_json '.sampleOverExisting.files' smartcars-config.php,smartcars-config.sample.php
+expect_json '.sampleOverNothing.isSample' true
+expect_json '.sampleOverNothing.files' smartcars-config.php,smartcars-config.sample.php
+
 check "A first module request on a site with no module tables creates every table at the current schema"
 drop_module_tables
 request GET pilot/statistics

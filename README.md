@@ -32,7 +32,7 @@ Download the latest release zip (`smartcars-phpvms5-api-<version>.zip`) from the
 ### Step 2
 Extract the contents of the release zip file to an empty folder which is in the same directory as your installation (a `core` folder should exist in this directory).
 
-On first use the module copies `smartcars-config.sample.php` to `smartcars-config.php` in the same folder, through a temporary copy renamed into place, so a request never reads a file cut short. That file holds the site's settings (see "Settings") and is never overwritten by an upgrade. If the folder is not writable by the webserver, the sample's values apply until you copy `smartcars-config.sample.php` to `smartcars-config.php` yourself.
+On first use the module copies `smartcars-config.sample.php` to `smartcars-config.php` in the same folder, through a temporary copy linked into place (renamed where the host has no hard links), so a request never reads a file cut short and never replaces one that exists. That file holds the site's settings (see "Settings") and is never overwritten by an upgrade. If the folder is not writable by the webserver, the sample's values apply until you copy `smartcars-config.sample.php` to `smartcars-config.php` yourself.
 
 ### Step 3 (nginx only)
 If you are using nginx as your webserver, you will need to serve the smartCARS API as a seperate location, and deny direct access to the version folders and to `smartcars-config.php` (on Apache, the module's `.htaccess` does this). An example configuration is below:

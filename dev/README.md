@@ -90,7 +90,7 @@ Before each release, check its contract with the release it replaces by hand. Th
 
 `dev/checks/airline-samples/samples.json` holds the requests and script URLs smartCARS's own signing code wrote, with their keys and the answer each must get; `dev/checks/airline-samples-check.php` runs them through the module's verifier. Write them again from the smartCARS repository with `pnpm -C infra/convex run airline-request:samples <path>` when the signing rules change, then keep the file ASCII with `jq -ac . <path> > dev/checks/airline-samples/samples.json`.
 
-`dev/checks/script-url-check.php` runs the module's derivation of its folder's path under the phpVMS root over nested and linked folders made for the check. `dev/checks/nonce-check.php` (served at `/smartcars-dev/`, dev site only) stores a nonce through the module's `recordSignedNonce` as a request that verified at a given time would, standing in for a request whose insert was held up past it.
+`dev/checks/script-url-check.php` runs the module's derivation of its folder's path under the phpVMS root over nested and linked folders made for the check. `dev/checks/config-place-check.php` (served at `/smartcars-dev/`, dev site only) puts the sample config in place through the module's own functions, in a folder made for the check, over a site config that exists and where there is none. `dev/checks/nonce-check.php` (served at `/smartcars-dev/`, dev site only) stores a nonce through the module's `recordSignedNonce` as a request that verified at a given time would, standing in for a request whose insert was held up past it.
 
 The PHP error log of the site goes to `dev/.phpvms/logs/php-error.log` (set in the `local.config.php` that `dev/setup.sh` writes), which the checks read.
 

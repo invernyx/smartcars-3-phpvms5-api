@@ -22,7 +22,7 @@ function moduleConfig()
 }
 
 /**
- * Copies the sample next to the site file and renames it into place, so a request never includes a copy
+ * Copies the sample next to the site file and links it into place, so a request never includes a copy
  * cut short (a full disk, another request copying at the same time). An existing site file is never replaced.
  */
 function placeSampleConfig($samplePath, $sitePath)
@@ -30,12 +30,21 @@ function placeSampleConfig($samplePath, $sitePath)
     $temporaryPath = $sitePath . '.' . bin2hex(random_bytes(8)) . '.tmp';
     $isCopied = @copy($samplePath, $temporaryPath);
     clearstatcache(true, $temporaryPath);
-    $isPlaced = $isCopied
-        && @filesize($temporaryPath) === @filesize($samplePath)
-        && !file_exists($sitePath)
-        && @rename($temporaryPath, $sitePath);
-    if (!$isPlaced && file_exists($temporaryPath) && !@unlink($temporaryPath))
+    if ($isCopied && @filesize($temporaryPath) === @filesize($samplePath))
+        placeWithoutReplacing($temporaryPath, $sitePath);
+    clearstatcache(true, $temporaryPath);
+    if (file_exists($temporaryPath) && !@unlink($temporaryPath))
         error_log('smartCARS: the temporary copy ' . $temporaryPath . ' of the sample config could not be deleted');
+}
+
+// link() fails when the destination exists, where rename() replaces it. A host where link() is disabled or the
+// file system has no hard links falls back to rename(), which leaves a window between its check and the rename.
+function placeWithoutReplacing($temporaryPath, $destinationPath)
+{
+    if (function_exists('link') && @link($temporaryPath, $destinationPath))
+        return true;
+    clearstatcache(true, $destinationPath);
+    return !file_exists($destinationPath) && @rename($temporaryPath, $destinationPath);
 }
 
 // Only the dev site's local.config.php (dev/setup.sh) defines the constant: a test key file left on, or
