@@ -143,7 +143,7 @@ function ensureModuleSchema(Database $database)
     $lockName = moduleLockName('schema');
     $lock = $database->fetch('SELECT GET_LOCK(?, ?) AS isObtained', array($lockName, SCHEMA_LOCK_WAIT_SECONDS));
     if ($lock === null) {
-        error_log('smartCARS: the lock on updating the module tables could not be taken');
+        error_log('smartCARS: the lock on updating the module tables could not be taken: ' . describeDatabaseError($database));
         return false;
     }
     if (intval($lock[0]['isObtained']) !== 1)

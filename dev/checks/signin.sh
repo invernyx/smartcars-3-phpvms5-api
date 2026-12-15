@@ -141,14 +141,15 @@ sql "INSERT INTO smartCARS3_LoginAttempts (pilotID, windowStart, failures) VALUE
 # Holding the table queues every request at its first statement on it, so they all go on together.
 "${MYSQL[@]}" -N -B -e "LOCK TABLES smartCARS3_LoginAttempts WRITE; SELECT SLEEP(3); UNLOCK TABLES;" > /dev/null &
 sleep 1
+burst_dir=$(mktemp -d)
 for attempt in $(seq 1 12); do
     curl -s -o /dev/null -w '%{http_code}\n' -X POST -H 'Content-Type: application/json' --data '{"password":"wrong"}' \
-        "$MODULE_URL/pilot/login?username=6" > "/tmp/burst-$attempt" &
+        "$MODULE_URL/pilot/login?username=6" > "$burst_dir/$attempt" &
 done
 wait
-wrong_answers=$(cat /tmp/burst-* | grep -c '^401$')
-limited_answers=$(cat /tmp/burst-* | grep -c '^429$')
-rm -f /tmp/burst-*
+wrong_answers=$(cat "$burst_dir"/* | grep -c '^401$')
+limited_answers=$(cat "$burst_dir"/* | grep -c '^429$')
+rm -rf "$burst_dir"
 if [ "$wrong_answers" != 1 ] || [ $((wrong_answers + limited_answers)) != 12 ]; then
     fail "with 9 failures on record, $wrong_answers of 12 parallel attempts were let through and $limited_answers refused"
 fi

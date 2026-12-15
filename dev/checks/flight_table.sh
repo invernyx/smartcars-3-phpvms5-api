@@ -89,13 +89,23 @@ session=$(login 1 password)
 sql "ALTER TABLE smartCARS3_FlightData MODIFY locations BLOB NOT NULL, MODIFY log BLOB NOT NULL"
 sql 'UPDATE smartCARS3_Schema SET version = 7'
 hold_schema_lock 2
-curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $session" "$MODULE_URL/data/news" > /tmp/schema-waiter &
+waiter_status=$(mktemp)
+curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $session" "$MODULE_URL/data/news" > "$waiter_status" &
 waiter=$!
-sleep 0.5
+is_waiting=0
+for _ in $(seq 1 15); do
+    if [ "$(sql "SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE INFO LIKE 'SELECT GET_LOCK%' AND STATE = 'User lock'")" -ge 1 ]; then
+        is_waiting=1
+        break
+    fi
+    sleep 0.1
+done
+[ "$is_waiting" = 1 ] || fail "the request never waited on the schema lock"
 sql 'UPDATE smartCARS3_Schema SET version = 9'
 wait "$lock_holder"
 wait "$waiter"
-[ "$(cat /tmp/schema-waiter)" = 200 ] || fail "the waiting request answered $(cat /tmp/schema-waiter)"
+[ "$(cat "$waiter_status")" = 200 ] || fail "the waiting request answered $(cat "$waiter_status")"
+rm -f "$waiter_status"
 [ "$(flight_data_types)" = blob,blob ] || fail "the waiting request ran the step again: $(flight_data_types)"
 sql "ALTER TABLE smartCARS3_FlightData MODIFY locations MEDIUMBLOB NOT NULL, MODIFY log MEDIUMBLOB NOT NULL"
 
