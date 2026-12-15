@@ -283,8 +283,12 @@ function autoUpdateOnLiveConnection(Database &$database, callable $work, $isLock
     if (!$isAlive) {
         $database = new Database(dbName, dbHost, dbUsername, dbPassword);
         $lock = autoUpdateFetch($database, 'SELECT GET_LOCK(?, 0) AS isObtained', array(moduleLockName(AUTO_UPDATE_LOCK)));
-        if (intval($lock[0]['isObtained']) !== 1 && $isLockRequired) {
+        $isObtained = intval($lock[0]['isObtained']) === 1;
+        if (!$isObtained && $isLockRequired) {
             throw new AutoUpdateFailure('the update lock was lost');
+        }
+        if ($isObtained) {
+            error_log('smartCARS: auto-update: the database connection was lost, the update lock was taken again on a new one');
         }
     }
     return $work($database);

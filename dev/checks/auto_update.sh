@@ -250,16 +250,13 @@ if [ -z "$connection" ] || [ "$connection" = NULL ]; then
 else
     sql "KILL $connection"
 fi
-holder=
-for _ in $(seq 1 100); do
-    holder=$(sql "SELECT IFNULL(IS_USED_LOCK($AUTO_UPDATE_LOCK_SQL), 0)")
-    [ "$holder" != 0 ] && [ "$holder" != "$connection" ] && break
-    [ "$(sql 'SELECT lastResult IS NOT NULL FROM smartCARS3_AutoUpdate WHERE id = 1')" = 1 ] && break
-    sleep 0.1
-done
-[ "$holder" != 0 ] && [ "$holder" != "$connection" ] || fail "the lock was not taken again after the reconnect"
 wait_for_auto_update
 expect_result "$NEXT" installed
+expect_log 'the database connection was lost, the update lock was taken again on a new one'
+expect_no_log 'the update lock was lost'
+if log_since_mark | grep -qiE 'gone away|PHP (Warning|Fatal)'; then
+    fail "the closed connection was logged: $(log_since_mark | grep -iE 'gone away|PHP (Warning|Fatal)')"
+fi
 expect_served "$NEXT"
 
 check "a reconnect during the update that finds the update lock taken stops before any file changes"
