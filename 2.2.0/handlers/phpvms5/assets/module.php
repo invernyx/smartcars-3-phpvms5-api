@@ -196,50 +196,32 @@ function storeSession(Database $database, array $pilot, $lifetimeSeconds)
 
 function findSessionPilot(Database $database, $token)
 {
-    $session = findSession($database, $token);
-    return $session === null ? null : $session['pilot'];
-}
-
-/**
- * The pilot of a session or token, with whether the session row was stored raw by 1.0.x and its expiry
- * (null for a token).
- */
-function findSession(Database $database, $token)
-{
     if (!is_string($token) || $token === '')
         return null;
     try {
-        if (isTokenShaped($token)) {
-            $pilot = tokenPilot($database, $token);
-            return $pilot === null ? null : array('pilot' => $pilot, 'isRaw' => false, 'expiry' => null);
-        }
-        return sessionRow($database, $token);
+        if (isTokenShaped($token))
+            return tokenPilot($database, $token);
+        return sessionPilot($database, $token);
     } catch (Throwable $e) {
         error_log('smartCARS: the session could not be checked: ' . describeTokenFailure($e));
         error(500, 'The session could not be checked');
     }
 }
 
-function sessionPilot(Database $database, $token, $isRawAccepted = true)
-{
-    $session = sessionRow($database, $token, $isRawAccepted);
-    return $session === null ? null : $session['pilot'];
-}
-
 /**
- * A row stored raw by a 1.0.x module is accepted unless $isRawAccepted is false: it is never renewed
- * or exchanged, so it ends at its own expiry.
+ * A row stored raw by a 1.0.x module is accepted unless $isRawAccepted is false, so it is never exchanged
+ * for a token itself; pilot/resume renews it into a hashed session bound to the same password.
  */
-function sessionRow(Database $database, $token, $isRawAccepted = true)
+function sessionPilot(Database $database, $token, $isRawAccepted = true)
 {
     $tokenHash = hash('sha256', $token);
     $sessions = $isRawAccepted
         ? $database->fetch(
-            'SELECT pilotID, sessionID, expiry, isHashed, saltFingerprint FROM smartCARS3_Sessions WHERE expiry >= ? AND ((isHashed = 1 AND sessionID = ?) OR (isHashed = 0 AND sessionID = ?))',
+            'SELECT pilotID, sessionID, isHashed, saltFingerprint FROM smartCARS3_Sessions WHERE expiry >= ? AND ((isHashed = 1 AND sessionID = ?) OR (isHashed = 0 AND sessionID = ?))',
             array(time(), $tokenHash, $token)
         )
         : $database->fetch(
-            'SELECT pilotID, sessionID, expiry, isHashed, saltFingerprint FROM smartCARS3_Sessions WHERE expiry >= ? AND isHashed = 1 AND sessionID = ?',
+            'SELECT pilotID, sessionID, isHashed, saltFingerprint FROM smartCARS3_Sessions WHERE expiry >= ? AND isHashed = 1 AND sessionID = ?',
             array(time(), $tokenHash)
         );
     if ($sessions === null)
@@ -259,7 +241,7 @@ function sessionRow(Database $database, $token, $isRawAccepted = true)
         // back after the upgrade, a pilot missing then) is refused, as nothing would end it.
         if ($session['saltFingerprint'] === null || !hash_equals(saltFingerprint($pilot), (string) $session['saltFingerprint']))
             continue;
-        return array('pilot' => $pilot, 'isRaw' => !$isHashed, 'expiry' => intval($session['expiry']));
+        return $pilot;
     }
     return null;
 }

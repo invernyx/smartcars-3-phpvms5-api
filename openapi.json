@@ -2603,7 +2603,7 @@
             "post": {
                 "security": [],
                 "summary": "Pilot Resume Session",
-                "description": "Resume a session of the pilot: a new 7-day session is issued, and the session sent stays valid until it expires. A session stored by version 1.0.x of this module is answered back unchanged, with its own expiry, until it expires or the pilot's password changes: the pilot then signs in again. A smartCARS token is answered back unchanged as the session, never swapped for a new session, with an expiry 90 days ahead",
+                "description": "Resume a session of the pilot: a new 7-day session is issued, and the session sent stays valid until it expires. A session stored by version 1.0.x of this module is renewed the same way, into a hashed session bound to the same password, until it expires or the pilot's password changes. A smartCARS token is answered back unchanged as the session, never swapped for a new session, with an expiry 90 days ahead",
                 "requestBody": {
                     "content": {
                         "application/json": {

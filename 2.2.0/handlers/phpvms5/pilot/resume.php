@@ -18,12 +18,11 @@ if(!$isToken && count(explode('.', $_POST['session'])) !== 3)
 {
     refuse(400, 'The session provided was not in valid JWT format', 'invalid_request');
 }
-$session = findSession($database, $_POST['session']);
-if($session === null)
+$result = findSessionPilot($database, $_POST['session']);
+if($result === null)
 {
     error(401, 'The session given was not valid');
 }
-$result = $session['pilot'];
 $refusal = pilotRefusal($result);
 if($refusal !== null)
 {
@@ -34,12 +33,6 @@ if($refusal !== null)
 if($isToken)
 {
     echo(json_encode(pilotProfile($database, $result, $_POST['session'], tokenAnswerExpiry())));
-    exit;
-}
-// A 1.0.x session is answered back until its own expiry: a new one would be exchangeable for a token.
-if($session['isRaw'])
-{
-    echo(json_encode(pilotProfile($database, $result, $_POST['session'], $session['expiry'])));
     exit;
 }
 $issuedSession = issueSession($database, $result);

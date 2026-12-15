@@ -84,7 +84,7 @@ if [ "$(sql "SELECT COUNT(*) FROM smartCARS3_Sessions WHERE pilotID = 7 AND isHa
 fi
 reset_fixtures
 
-check "resume answers a 1.0.x session with its original expiry and it cannot be exchanged"
+check "resume renews a 1.0.x session into a hashed one that can be exchanged, and the raw one cannot be"
 upgraded_session_3="$RAW_HEADER.$(base64url '{"sub":7,"exp":9999999980}').upgradedthree"
 drop_module_tables
 sql "CREATE TABLE smartCARS3_Sessions (pilotID int(11) NOT NULL, sessionID varchar(256) NOT NULL, expiry int(11) NOT NULL, PRIMARY KEY(pilotID, sessionID)) DEFAULT CHARSET=latin1"
@@ -93,15 +93,20 @@ sql "INSERT INTO smartCARS3_Sessions (pilotID, sessionID, expiry) VALUES (7, '$u
 request POST pilot/resume "$(jq -nc --arg session "$upgraded_session_3" '{session: $session}')"
 expect_status 200
 expect_json .dbID 7
-expect_json .session "$upgraded_session_3"
-expect_json .expiry "$upgraded_expiry"
-if [ "$(sql "SELECT COUNT(*) FROM smartCARS3_Sessions WHERE pilotID = 7 AND isHashed = 1")" != 0 ]; then
-    fail "resume stored a new session for the 1.0.x session"
+renewed=$(printf '%s' "$BODY" | jq -r '.session')
+if [ "$renewed" = "$upgraded_session_3" ]; then
+    fail "resume answered the 1.0.x session back"
+fi
+if [ "$(sql "SELECT isHashed FROM smartCARS3_Sessions WHERE sessionID = SHA2('$renewed', 256)")" != 1 ]; then
+    fail "the renewed session has no hashed row"
 fi
 sign_request exchange "$(jq -nc --arg apiKey "$upgraded_session_3" '{apiKey: $apiKey}')"
 request POST smartcars/token/exchange "$(jq -nc --arg apiKey "$upgraded_session_3" '{apiKey: $apiKey}')" "" "${SIGNED_HEADERS[@]}"
 expect_status 401
 expect_json .code invalid_token
+sign_request exchange "$(jq -nc --arg apiKey "$renewed" '{apiKey: $apiKey}')"
+request POST smartcars/token/exchange "$(jq -nc --arg apiKey "$renewed" '{apiKey: $apiKey}')" "" "${SIGNED_HEADERS[@]}"
+expect_status 200
 
 check "a request without an Authorization header is refused"
 request GET pilot/statistics
@@ -178,8 +183,12 @@ unbound_session="$RAW_HEADER.$(base64url '{"sub":7,"exp":9999999999}').unbound"
 sql "INSERT INTO smartCARS3_Sessions (pilotID, sessionID, expiry) VALUES (7, '$unbound_session', 9999999999)"
 request GET pilot/statistics "" "$unbound_session"
 expect_status 401
+hashed_before=$(sql "SELECT COUNT(*) FROM smartCARS3_Sessions WHERE pilotID = 7 AND isHashed = 1")
 request POST pilot/resume "$(jq -nc --arg session "$unbound_session" '{session: $session}')"
 expect_status 401
+if [ "$(sql "SELECT COUNT(*) FROM smartCARS3_Sessions WHERE pilotID = 7 AND isHashed = 1")" != "$hashed_before" ]; then
+    fail "a session was issued from the unbound raw row"
+fi
 
 check "the pilot comes from the session row, not from the token payload"
 forged_session="$RAW_HEADER.$(base64url '{"sub":1,"exp":9999999999}').forged"
