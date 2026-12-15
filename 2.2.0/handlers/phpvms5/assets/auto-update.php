@@ -803,7 +803,7 @@ function autoUpdateInstall(Database &$database, $root, $installed, array $releas
     }
 
     // The old folder holds the staging and the backup, and the code that runs here: nothing is loaded from it after this.
-    $isOldFolderRemoved = autoUpdateDeleteTree($root . '/' . $installed);
+    $isOldFolderRemoved = autoUpdateRemoveReplacedFolder($database, $root, $installed, $staging);
     autoUpdateFinish(
         $database,
         $version,
@@ -896,6 +896,24 @@ function autoUpdateRecoverInterrupted(Database &$database, $root, $installed, ar
 }
 
 /**
+ * Removes the folder of $previous, the version an update replaced, with the backup in $staging. The backup's
+ * marker goes first: a removal cut off part way would otherwise leave a marked backup that api.php routes to
+ * and a rollback restores from, with some of its files gone.
+ */
+function autoUpdateRemoveReplacedFolder(Database &$database, $root, $previous, $staging)
+{
+    // The connection may have closed during the health check: no file changes unless the lock is still this request's.
+    autoUpdateOnLiveConnection($database, function () {
+    });
+    $marker = $staging . '/backup/' . AUTO_UPDATE_BACKUP_COMPLETE_FILE;
+    // @: a marker that cannot be removed warns; its answer is checked.
+    if (is_file($marker) && !@unlink($marker)) {
+        throw new AutoUpdateFailure('the backup in the folder ' . $previous . ' could not be retired');
+    }
+    return autoUpdateDeleteTree($root . '/' . $previous);
+}
+
+/**
  * Run by the version an update cut off after its api.php was in replaced, whose folder holds the backup:
  * the update's health check, then the rollback, or its end as the update would have ended it. The marker
  * of the backup goes first, so that api.php stops sending requests here before any of this code is removed.
@@ -905,13 +923,7 @@ function autoUpdateFinishInterrupted(Database &$database, $root, $installed, arr
     if (autoUpdateRecoverInterrupted($database, $root, $installed, $previous)) {
         return;
     }
-    autoUpdateOnLiveConnection($database, function () {
-    });
-    // @: a marker that cannot be removed warns; its answer is checked.
-    if (!@unlink($previous['staging'] . '/backup/' . AUTO_UPDATE_BACKUP_COMPLETE_FILE)) {
-        throw new AutoUpdateFailure('the backup in the folder ' . $previous['version'] . ' could not be retired');
-    }
-    $isOldFolderRemoved = autoUpdateDeleteTree($root . '/' . $previous['version']);
+    $isOldFolderRemoved = autoUpdateRemoveReplacedFolder($database, $root, $previous['version'], $previous['staging']);
     autoUpdateFinish(
         $database,
         $installed,

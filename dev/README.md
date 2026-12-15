@@ -78,6 +78,7 @@ Before each release, check its contract with the release it replaces by hand. Th
 
 - its `api.php` keeps that routing, answers the `X-SmartCARS-Health-Check` header with its own version, and keeps the dispatch contract the old version's folder relies on: the globals `$database`, `$signedRawBody` and `$isNudgeRoute` and the helpers `error` and `refuse` it defines, the version folder's functions it calls (`routeCapabilities`, `moduleCapabilities`, `ensureModuleSchema`), and the order it loads `capabilities.php`, `environment.php`, `database.php`, `module.php` and the route file in;
 - the old version's recovery code must work on the new release's schema (`ensureModuleSchema` accepts a newer schema version as current), and with the nudge key Convex signs with now: a release that changes that key needs the old version's bundled keys to still verify it, or the routed nudge is refused;
+- the backup's `complete` file stays the one switch of that routing: an update whose check passed and the old version's recovery both remove it before they delete the old version's folder, so `api.php` stops routing there before any of its files go;
 - while the routing is on, the nudge never reaches the new version, so the new version's own recovery (`autoUpdateRecoverInterrupted` in `runAutoUpdate`) is only a fallback for an old folder `api.php` does not route to.
 
 ## Signed sample analyses

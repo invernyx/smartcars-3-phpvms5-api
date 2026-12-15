@@ -5,6 +5,8 @@
 // answers (dev/checks/fake-github.php).
 // With rollback=1 it instead runs the updater's rollback on a scratch module folder in /tmp, whose backup
 // cannot be put back unless restorable=1, and answers what is left; the result goes to the site's database.
+// With retire=1 it removes a scratch replaced version folder in /tmp the way a finished update does, with a
+// backup folder the web server cannot write when locked=1, and answers what is left.
 
 const MODULE_DIR = '/var/www/html/smartcars';
 const MAX_BYTES = 10485760;
@@ -54,6 +56,60 @@ if (isset($_GET['rollback']) && $_GET['rollback'] === '1') {
         'served' => apiFileVersion($root . '/api.php'),
         'isNewFolderKept' => is_dir($root . '/9.9.9'),
         'isBackupKept' => is_file($backup . '/api.php'),
+    ));
+    if (is_dir($backup)) {
+        chmod($backup, 0755);
+    }
+    autoUpdateDeleteTree($root);
+    exit;
+}
+
+if (isset($_GET['retire']) && $_GET['retire'] === '1') {
+    require_once MODULE_DIR . '/' . $version . '/handlers/phpvms5/assets/database.php';
+    define('dbName', 'phpvms');
+    define('dbHost', 'db');
+    define('dbUsername', 'phpvms');
+    define('dbPassword', 'phpvms');
+    $root = '/tmp/smartcars-retire-check';
+    $staging = $root . '/9.9.8/.update-0123456789abcdef';
+    $backup = $staging . '/backup';
+    if (is_dir($backup)) {
+        chmod($backup, 0755);
+    }
+    autoUpdateDeleteTree($root);
+    mkdir($backup, 0755, true);
+    mkdir($root . '/9.9.8/handlers/phpvms5', 0755, true);
+    file_put_contents($root . '/9.9.8/handlers/phpvms5/environment.php', "<?php\n");
+    foreach (array('.htaccess', 'LICENSE', 'README.md') as $file) {
+        file_put_contents($backup . '/' . $file, 'old ' . $file);
+    }
+    file_put_contents($backup . '/api.php', "<?php\n\$defaultVersion = '9.9.8';\n");
+    file_put_contents($backup . '/complete', '');
+    // A backup folder the web server cannot write keeps its marker from being removed.
+    if (isset($_GET['locked']) && $_GET['locked'] === '1') {
+        chmod($backup, 0555);
+    }
+    $database = new Database(dbName, dbHost, dbUsername, dbPassword);
+    try {
+        $refusal = null;
+        $isRemoved = autoUpdateRemoveReplacedFolder($database, $root, '9.9.8', $staging);
+    } catch (AutoUpdateFailure $e) {
+        $refusal = $e->getMessage();
+        $isRemoved = false;
+    }
+    clearstatcache();
+    $left = array();
+    foreach (array('.htaccess', 'LICENSE', 'README.md', 'api.php', 'complete') as $file) {
+        if (is_file($backup . '/' . $file)) {
+            $left[] = $file;
+        }
+    }
+    echo json_encode(array(
+        'refusal' => $refusal,
+        'isRemoved' => $isRemoved,
+        'isFolderKept' => is_dir($root . '/9.9.8'),
+        'isHandlerKept' => is_file($root . '/9.9.8/handlers/phpvms5/environment.php'),
+        'backupLeft' => implode(',', $left),
     ));
     if (is_dir($backup)) {
         chmod($backup, 0755);

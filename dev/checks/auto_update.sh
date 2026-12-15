@@ -673,6 +673,14 @@ answer=$(curl -s "$SOURCE_CHECK_URL?v=$CURRENT&release=$NEXT&dev=1&rollback=1&re
 [ "$(rolled_back)" = '9.9.9|the health check answered 500' ] || fail "the marker is $(rolled_back)"
 reset_auto_update
 
+check "the replaced version folder loses its backup marker before anything else, and stays whole when the marker cannot go"
+restore_module
+reset_auto_update
+answer=$(curl -s "$SOURCE_CHECK_URL?v=$CURRENT&release=$NEXT&dev=1&retire=1&locked=1")
+[ "$answer" = '{"refusal":"the backup in the folder 9.9.8 could not be retired","isRemoved":false,"isFolderKept":true,"isHandlerKept":true,"backupLeft":".htaccess,LICENSE,README.md,api.php,complete"}' ] || fail "a marker that could not be removed left: $answer"
+answer=$(curl -s "$SOURCE_CHECK_URL?v=$CURRENT&release=$NEXT&dev=1&retire=1")
+[ "$answer" = '{"refusal":null,"isRemoved":true,"isFolderKept":false,"isHandlerKept":false,"backupLeft":""}' ] || fail "the removal left: $answer"
+
 check "a failed rollback keeps its backup and marker"
 restore_module
 reset_auto_update
