@@ -30,13 +30,25 @@ sql 'ALTER TABLE smartCARS3_OngoingFlights DROP COLUMN uuid'
 sql 'UPDATE smartCARS3_Schema SET version = 4'
 request GET data/news "" "$session"
 expect_status 200
-[ "$(sql 'SELECT MAX(version) FROM smartCARS3_Schema')" = 7 ] || fail "smartCARS3_Schema does not hold 7"
+[ "$(sql 'SELECT MAX(version) FROM smartCARS3_Schema')" = 8 ] || fail "smartCARS3_Schema does not hold 8"
 [ "$(module_columns smartCARS3_Flights)" = uuid,pilotID,bidID,kind,code,flightnum,depicao,arricao,aircraftID,route,cruise,diversion,state,pirepID,createdAt,updatedAt ] || fail "smartCARS3_Flights columns: $(module_columns smartCARS3_Flights)"
 [ "$(module_columns smartCARS3_FlightAnalyses)" = pirepID,pilotID,formatVersion,touchdownRateFpm,landingGrade,flightScore,landingAnalysis,flightScoreData,approachTrail,takeoffAnalysis,takeoffTrail,debrief,signedLandingAnalysis,signedTakeoffAnalysis,landingVerified,takeoffVerified,updatedAt ] || fail "smartCARS3_FlightAnalyses columns: $(module_columns smartCARS3_FlightAnalyses)"
 [ "$(module_columns smartCARS3_PirepData)" = pirepID,pilotID,score,cruiseLevel,blockFuel,zfw,blockOffTime,blockOnTime,blockTime,passengers,cargo,network,simVersion,filedAt,trackingID,plannedArrival ] || fail "smartCARS3_PirepData columns: $(module_columns smartCARS3_PirepData)"
 [ "$(sql "SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'smartCARS3_OngoingFlights' AND COLUMN_NAME = 'uuid' AND IS_NULLABLE = 'YES'")" = 1 ] || fail "smartCARS3_OngoingFlights has no nullable uuid column"
 [ "$(sql "SELECT GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'smartCARS3_Flights' AND INDEX_NAME = 'flightPilotState'")" = pilotID,state ] || fail "smartCARS3_Flights has no (pilotID, state) index"
 [ "$(sql "SELECT GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'smartCARS3_PirepData' AND INDEX_NAME = 'pirepDataTrackingId'")" = trackingID ] || fail "smartCARS3_PirepData has no trackingID index"
+
+check "A module request widens a version 7 install's flight data columns to MEDIUMBLOB and keeps its rows"
+session=$(login 1 password)
+sql "ALTER TABLE smartCARS3_FlightData MODIFY locations BLOB NOT NULL, MODIFY log BLOB NOT NULL"
+sql "INSERT INTO smartCARS3_FlightData (pilotID, pirepID, locations, log) VALUES (1, 1, 'kept locations', 'kept log')"
+sql 'UPDATE smartCARS3_Schema SET version = 7'
+request GET data/news "" "$session"
+expect_status 200
+[ "$(sql 'SELECT MAX(version) FROM smartCARS3_Schema')" = 8 ] || fail "smartCARS3_Schema does not hold 8"
+[ "$(sql "SELECT GROUP_CONCAT(DATA_TYPE ORDER BY COLUMN_NAME) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'smartCARS3_FlightData' AND COLUMN_NAME IN ('locations', 'log')")" = mediumblob,mediumblob ] || fail "the flight data columns are not MEDIUMBLOB"
+[ "$(sql "SELECT CONCAT(locations, ' ', log) FROM smartCARS3_FlightData WHERE pilotID = 1 AND pirepID = 1")" = "kept locations kept log" ] || fail "the stored flight data changed"
+sql "DELETE FROM smartCARS3_FlightData WHERE pilotID = 1 AND pirepID = 1"
 
 check "flights/start answers the tracking id of a new open booked flight row"
 session=$(login 1 password)

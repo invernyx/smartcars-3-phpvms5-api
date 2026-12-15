@@ -5,7 +5,7 @@ require_once __DIR__ . '/tokens.php';
 // Schema
 // ---------------------------------------------------------------------------
 
-define('MODULE_SCHEMA_VERSION', 7);
+define('MODULE_SCHEMA_VERSION', 8);
 
 function runModuleStatement(Database $database, $statement, $parameters = array())
 {
@@ -71,7 +71,7 @@ function migrateModuleSchema(Database $database)
         'smartCARS3_Schema' => 'version INT NOT NULL',
         'smartCARS3_Sessions' => 'pilotID int(11) NOT NULL, sessionID varchar(191) NOT NULL, expiry int(11) NOT NULL, isHashed TINYINT NOT NULL DEFAULT 0, saltFingerprint CHAR(64) NULL, PRIMARY KEY(pilotID, sessionID)',
         'smartCARS3_OngoingFlights' => 'timestamp TIMESTAMP DEFAULT NOW() NOT NULL, pilotID INT(11) NOT NULL, bidID INT(11) NOT NULL, heading FLOAT NOT NULL, latitude FLOAT NOT NULL, longitude FLOAT NOT NULL, PRIMARY KEY (timestamp, pilotID, bidID)',
-        'smartCARS3_FlightData' => 'pilotID int(11) NOT NULL, pirepID int(11) NOT NULL, locations blob NOT NULL, log blob NOT NULL, PRIMARY KEY (pilotID, pirepID)',
+        'smartCARS3_FlightData' => 'pilotID int(11) NOT NULL, pirepID int(11) NOT NULL, locations MEDIUMBLOB NOT NULL, log MEDIUMBLOB NOT NULL, PRIMARY KEY (pilotID, pirepID)',
         'smartCARS3_BidAircraft' => 'bidID int(11) NOT NULL, aircraftID int(11) NOT NULL, PRIMARY KEY(bidID)',
         'smartCARS3_LoginAttempts' => 'pilotID INT PRIMARY KEY, windowStart INT NOT NULL, failures INT NOT NULL',
         'smartCARS3_FiledFlights' => 'pilotID INT NOT NULL, bidID INT NOT NULL, pirepID INT NOT NULL, filedAt INT NOT NULL, PRIMARY KEY (pilotID, bidID)',
@@ -115,6 +115,15 @@ function migrateModuleSchema(Database $database)
     if (!addModuleColumn($database, 'smartCARS3_OngoingFlights', 'uuid', 'VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL'))
         return false;
     if (!addModuleIndex($database, 'smartCARS3_OngoingFlights', 'ongoingFlightUuid', 'uuid'))
+        return false;
+
+    // BLOB holds 64 KiB, less than a long flight's gzipped flight data.
+    $flightDataBlobs = $database->fetch("SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'smartCARS3_FlightData' AND DATA_TYPE = 'blob'");
+    if ($flightDataBlobs === null) {
+        error_log('smartCARS: the column types of smartCARS3_FlightData could not be read');
+        return false;
+    }
+    if ($flightDataBlobs !== array() && !runModuleStatement($database, 'ALTER TABLE smartCARS3_FlightData MODIFY locations MEDIUMBLOB NOT NULL, MODIFY log MEDIUMBLOB NOT NULL'))
         return false;
 
     if (!runModuleStatement($database, 'DELETE FROM smartCARS3_Schema'))

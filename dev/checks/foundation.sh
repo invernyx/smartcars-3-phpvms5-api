@@ -55,7 +55,7 @@ sql 'DROP TABLE IF EXISTS smartCARS3_PirepData'
 sql 'UPDATE smartCARS3_Schema SET version = 3'
 request GET data/news "" "$session"
 expect_status 200
-[ "$(sql 'SELECT MAX(version) FROM smartCARS3_Schema')" = 7 ] || fail "smartCARS3_Schema does not hold 7"
+[ "$(sql 'SELECT MAX(version) FROM smartCARS3_Schema')" = 8 ] || fail "smartCARS3_Schema does not hold 8"
 [ "$(sql "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'smartCARS3_PirepData'")" = 1 ] || fail "smartCARS3_PirepData does not exist"
 [ "$(sql "SELECT GROUP_CONCAT(COLUMN_NAME ORDER BY ORDINAL_POSITION) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'smartCARS3_PirepData'")" = pirepID,pilotID,score,cruiseLevel,blockFuel,zfw,blockOffTime,blockOnTime,blockTime,passengers,cargo,network,simVersion,filedAt,trackingID,plannedArrival ] || fail "smartCARS3_PirepData does not have the expected columns"
 
@@ -71,8 +71,8 @@ table_options() {
     sql "SELECT CONCAT(ENGINE, ':', TABLE_COLLATION) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = '$1'"
 }
 
-expect_tables_at_schema_7() {
-    [ "$(sql 'SELECT MAX(version) FROM smartCARS3_Schema')" = 7 ] || fail "smartCARS3_Schema does not hold 7"
+expect_tables_at_current_schema() {
+    [ "$(sql 'SELECT MAX(version) FROM smartCARS3_Schema')" = 8 ] || fail "smartCARS3_Schema does not hold 8"
     local table
     for table in smartCARS3_Tokens smartCARS3_SignedNonces smartCARS3_RegistrationEvents smartCARS3_Housekeeping smartCARS3_AutoUpdate; do
         case "$(table_options "$table")" in
@@ -98,12 +98,12 @@ expect_tables_at_schema_7() {
     [ "$(index_columns smartCARS3_AutoUpdate PRIMARY)" = id ] || fail "smartCARS3_AutoUpdate primary key: $(index_columns smartCARS3_AutoUpdate PRIMARY)"
 }
 
-check "A first module request creates the token, nonce, registration, housekeeping and auto-update tables at schema 7"
+check "A first module request creates the token, nonce, registration, housekeeping and auto-update tables at the current schema"
 request GET /
 expect_status 200
-expect_tables_at_schema_7
+expect_tables_at_current_schema
 
-check "A module request moves a version 5 install to version 7 and keeps its data"
+check "A module request moves a version 5 install to version 8 and keeps its data"
 session=$(login 1 password)
 sql 'DROP TABLE IF EXISTS smartCARS3_Tokens, smartCARS3_SignedNonces, smartCARS3_RegistrationEvents, smartCARS3_Housekeeping, smartCARS3_AutoUpdate'
 sql 'UPDATE smartCARS3_Schema SET version = 5'
@@ -111,6 +111,6 @@ sql 'INSERT INTO smartCARS3_FiledFlights (pilotID, bidID, pirepID, filedAt) VALU
 request GET pilot/statistics "" "$session"
 expect_status 200
 expect_json .pirepsFiled 1
-expect_tables_at_schema_7
+expect_tables_at_current_schema
 [ "$(sql 'SELECT CONCAT(pilotID, ":", pirepID, ":", filedAt) FROM smartCARS3_FiledFlights WHERE bidID = 4242')" = 1:1:1700000000 ] || fail "the filed flight row was not kept"
 [ "$(sql 'SELECT COUNT(*) FROM smartCARS3_Sessions WHERE pilotID = 1')" -ge 1 ] || fail "the session rows were not kept"
