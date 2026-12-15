@@ -72,7 +72,7 @@ expect_json 'length' 1
 dev/build-release.sh 2.2.0
 ```
 
-Writes `dist/smartcars-phpvms5-api-2.2.0.zip` with `api.php`, `.htaccess`, `smartcars-config.sample.php` when present, `LICENSE`, `README.md` and the version folder, taken from the committed `HEAD`. It refuses when another version folder exists or when those paths have uncommitted or untracked changes.
+Writes `dist/smartcars-phpvms5-api-2.2.0.zip` with `api.php`, `.htaccess`, `smartcars-config.sample.php` when present, `LICENSE`, `README.md` and the version folder, taken from the committed `HEAD`. It refuses when another version folder exists, when those paths have uncommitted or untracked changes, or when `php -l` fails on one of the archive's PHP files under PHP 7.0 or 7.4 (run in Docker, in the `php:<version>-apache` images the dev site is built from): the module itself only parses a release before switching to it, and errors found when a file is compiled (a parameter named twice, `break` outside a loop) pass that.
 
 ## Signed sample analyses
 

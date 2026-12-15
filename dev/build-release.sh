@@ -34,6 +34,26 @@ if ! git show HEAD:api.php | grep -qF "\$defaultVersion = '$VERSION';"; then
     exit 1
 fi
 
+# The module checks a release with token_get_all before it switches to it, which only parses: php -l also
+# compiles, on the oldest and the newest PHP the checks run on, in the images the dev site is built from.
+for php_version in 7.0 7.4; do
+    if ! lint_output=$(git archive --format=tar HEAD -- "${paths[@]}" | docker run --rm -i --quiet "php:$php_version-apache" sh -c '
+        mkdir /release && tar -x -C /release && cd /release || exit 2
+        failed=0
+        for file in $(find . -name "*.php" | sort); do
+            if ! output=$(php -l "$file" 2>&1); then
+                failed=1
+                echo "$file: $output"
+            fi
+        done
+        exit "$failed"
+    ' 2>&1); then
+        echo "Refusing to build: php -l failed on PHP $php_version:" >&2
+        printf '%s\n' "$lint_output" >&2
+        exit 1
+    fi
+done
+
 archive="dist/smartcars-phpvms5-api-$VERSION.zip"
 mkdir -p dist
 git archive --format=zip -o "$archive" HEAD -- "${paths[@]}"
