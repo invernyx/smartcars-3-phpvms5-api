@@ -254,6 +254,23 @@ if [ "$(sql "SELECT COUNT(*) FROM smartCARS3_Tokens WHERE pilotID = 1 AND isLink
     fail "pilot 1 lost a token to pilot 7's issue"
 fi
 
+check "a failed issue keeps the device's old token and the evicted ones"
+oldest_hash=$(sql "SELECT tokenHash FROM smartCARS3_Tokens WHERE pilotID = 1 AND isLink = 0 ORDER BY createdAt ASC, tokenHash ASC LIMIT 1")
+sql "CREATE TRIGGER smartcars_check_refuse_token BEFORE INSERT ON smartCARS3_Tokens FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'refused by the check'"
+issue_for "$link" device-new
+expect_refusal 500 token_failed
+issue_for "$link" device-20
+expect_refusal 500 token_failed
+sql "DROP TRIGGER smartcars_check_refuse_token"
+expect_works "$newest"
+expect_works "$link"
+if [ "$(sql "SELECT COUNT(*) FROM smartCARS3_Tokens WHERE pilotID = 1 AND isLink = 0")" != 20 ]; then
+    fail "a failed issue deleted device tokens"
+fi
+if [ "$(sql "SELECT COUNT(*) FROM smartCARS3_Tokens WHERE tokenHash = '$oldest_hash'")" != 1 ]; then
+    fail "a failed issue evicted the oldest device token"
+fi
+
 check "revoke answers 204 and the token is refused at the next request"
 revoke "$newest"
 expect_status 204

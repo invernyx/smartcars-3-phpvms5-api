@@ -139,6 +139,7 @@ function issueToken(Database $database, array $pilot, $deviceReference, $isLink)
     if (intval($lock[0]['isObtained']) !== 1)
         throw new TokenStoreException('The token lock was not obtained');
     try {
+        $database->beginTransaction();
         if ($deviceReference !== null)
             tokenStoreExecute($database, 'DELETE FROM ' . TOKEN_TABLE . ' WHERE pilotID = ? AND deviceReference = ?', array($pilotId, $deviceReference));
         // Trimmed before the insert, so the token answered is never the one the cap removes, whatever the
@@ -154,6 +155,10 @@ function issueToken(Database $database, array $pilot, $deviceReference, $isLink)
             'INSERT INTO ' . TOKEN_TABLE . ' (tokenHash, pilotID, deviceReference, isLink, saltFingerprint, createdAt) VALUES (?, ?, ?, ?, ?, ?)',
             array(tokenHash($token), $pilotId, $deviceReference === null ? '' : $deviceReference, $isLink ? 1 : 0, saltFingerprint($pilot), time())
         );
+        $database->commit();
+    } catch (Throwable $e) {
+        rollBackTokenIssue($database);
+        throw $e;
     } finally {
         try {
             $database->fetch('SELECT RELEASE_LOCK(?)', array($lockName));
@@ -164,6 +169,16 @@ function issueToken(Database $database, array $pilot, $deviceReference, $isLink)
     }
     cleanIdleTokens($database);
     return $token;
+}
+
+function rollBackTokenIssue(Database $database)
+{
+    try {
+        $database->rollBack();
+    } catch (Throwable $e) {
+        // No transaction was open, or the connection is gone: MySQL rolls an open one back when it closes.
+        error_log('smartCARS: a token issue could not be rolled back: ' . describeTokenFailure($e));
+    }
 }
 
 function revokeToken(Database $database, $token)

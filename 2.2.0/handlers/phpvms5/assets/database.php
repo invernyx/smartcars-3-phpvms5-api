@@ -190,6 +190,18 @@ class Database {
         return null;
     }
 
+    public function beginTransaction() {
+        $this->connection->beginTransaction();
+    }
+
+    public function commit() {
+        $this->connection->commit();
+    }
+
+    public function rollBack() {
+        $this->connection->rollBack();
+    }
+
     public function getLastInsertID($sequence = null) {
         return $this->connection->lastInsertId($sequence);
     }
