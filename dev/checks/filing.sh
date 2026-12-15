@@ -45,6 +45,8 @@ run_filing_exit_traps() {
     fi
 }
 trap run_filing_exit_traps EXIT
+# A run killed with the flag set leaves the listener on, which would rename the PIREPs table away at every filing.
+remove_pirep_listener
 
 # A phpVMS add-on module for these checks only: while UNCONFIRM_FLAG exists it renames the PIREPs table away
 # once phpVMS has inserted the PIREP (pirep_filed), so the module cannot read back what phpVMS answered.

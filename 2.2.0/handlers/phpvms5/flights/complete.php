@@ -102,7 +102,7 @@ function filePirep(Database $database, $pilotID, array $data)
         // phpVMS ignores its INSERT's failure and answers the connection's previous insert id, which may be another table's or another pilot's PIREP.
         $isFiled = isFiledPirep($database, $pirepId, $pilotID, $data, $lastPirepId);
         if ($isFiled === null) {
-            // The PIREP may be in: giving the bid back or leaving the flight open would let a retry file it twice.
+            // The PIREP may be in: giving the bid back would let a retry file it twice, so nothing is given back or recorded.
             error_log('smartCARS: phpVMS answered PIREP ' . $pirepId . ' for a filing of pilot ' . intval($pilotID) . ' (' . $data['code'] . $data['flightnum'] . ') but it could not be checked, the flight is left as it is');
             refuse(500, 'The PIREP may have been filed, check the PIREPs before filing again', 'pirep_unconfirmed');
         }
@@ -187,7 +187,7 @@ function completeBookedFlight(Database $database, array $pilot, $pilotID, array 
         restoreRemovedBids($database, $otherBids, $route['code'], $route['flightnum'], $pirepID);
 
         $locationData = fetchAfterFiling($database, 'SELECT heading, latitude, longitude FROM smartCARS3_OngoingFlights WHERE pilotID=? AND bidID=? ORDER BY timestamp DESC', array($pilotID, $bidID));
-        if ($locationData === null)
+        if ($locationData === null && $isNewPirep)
             error_log('smartCARS: the locations of bid ' . $bidID . ' could not be read, its positions are kept');
 
         runModuleStatement($database, 'DELETE FROM smartCARS3_BidAircraft WHERE bidid=?', array($bidID));
@@ -366,7 +366,7 @@ function completeFreeFlight(Database $database, array $pilot, $pilotID, array $f
         restoreRemovedBids($database, $otherBids, $code, $flightNumber, $pirepID);
 
         $locationData = fetchAfterFiling($database, 'SELECT heading, latitude, longitude FROM smartCARS3_OngoingFlights WHERE pilotID=? AND uuid=? ORDER BY timestamp DESC', array($pilotID, $row['uuid']));
-        if ($locationData === null)
+        if ($locationData === null && $isNewPirep)
             error_log('smartCARS: the locations of flight ' . $row['uuid'] . ' could not be read, its positions are kept');
         if (arePositionsStored($database, $pilotID, $pirepID, $isNewPirep, $locationData, $flightData))
             runModuleStatement($database, 'DELETE FROM smartCARS3_OngoingFlights WHERE pilotID=? AND uuid=?', array($pilotID, $row['uuid']));
