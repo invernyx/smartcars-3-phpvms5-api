@@ -1,6 +1,6 @@
 <?php
 // Dev site only: asks the module's updater where it reads releases from and which addresses it would
-// download from, as the dev site (dev=1) or as a live site that still holds the dev constant (dev=0), and
+// download from and which redirects its health check follows, as the dev site (dev=1) or as a live site that still holds the dev constant (dev=0), and
 // runs its HTTP client, with curl and with PHP streams, against the fake GitHub's redirects and oversized
 // answers (dev/checks/fake-github.php).
 
@@ -68,6 +68,15 @@ foreach ($assetAddresses as $address) {
     $assetAllowed[$address] = isAutoUpdateAssetUrl($address);
 }
 
+$healthOrigins = array('https://web/smartcars/api/phpvms5/', 'http://web/smartcars/api/phpvms5/');
+$healthTargets = array('https://web/elsewhere/', 'https://web:443/elsewhere/', 'https://web:8443/elsewhere/', 'http://web/elsewhere/', 'http://web:8080/elsewhere/', 'https://localhost/elsewhere/');
+$healthAllowed = array();
+foreach ($healthOrigins as $origin) {
+    foreach ($healthTargets as $target) {
+        $healthAllowed[$origin . ' ' . $target] = isAutoUpdateHealthRedirectAllowed($origin, $target);
+    }
+}
+
 $fetches = array();
 $asset = '/' . $release . '/smartcars-phpvms5-api-' . $release . '.zip';
 foreach (array('curl', 'streams') as $client) {
@@ -89,4 +98,4 @@ $clients = array(
     'this PHP' => autoUpdateHttpClient(),
 );
 
-echo json_encode(array('releaseUrl' => autoUpdateReleaseUrl(), 'allowed' => $allowed, 'assetAllowed' => $assetAllowed, 'fetches' => $fetches, 'clients' => $clients));
+echo json_encode(array('releaseUrl' => autoUpdateReleaseUrl(), 'allowed' => $allowed, 'assetAllowed' => $assetAllowed, 'healthAllowed' => $healthAllowed, 'fetches' => $fetches, 'clients' => $clients));
