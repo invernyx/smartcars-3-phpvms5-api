@@ -185,6 +185,34 @@ function assertData($source, $data)
     }
 }
 
+function isVersionFolderServable($version, $handler)
+{
+    $folder = __DIR__ . '/' . $version . '/handlers/' . $handler;
+    return file_exists($folder . '/environment.php') && file_exists($folder . '/assets/module.php') && file_exists($folder . '/assets/capabilities.php');
+}
+
+/**
+ * The version an auto-update cut off after its api.php was in replaced: its folder still holds the completed
+ * backup of the files the update replaced. Null when there is none.
+ */
+function interruptedUpdatePreviousVersion($defaultVersion, $handler)
+{
+    // @ here and below: a folder that cannot be listed warns; it then holds no backup to recover from.
+    $names = @scandir(__DIR__);
+    foreach ($names === false ? array() : $names as $name) {
+        if ($name === $defaultVersion || preg_match('/\A[0-9]+\.[0-9]+\.[0-9]+\z/', $name) !== 1 || !isVersionFolderServable($name, $handler))
+            continue;
+        $stagingNames = @scandir(__DIR__ . '/' . $name);
+        foreach ($stagingNames === false ? array() : $stagingNames as $stagingName) {
+            $backup = __DIR__ . '/' . $name . '/' . $stagingName . '/backup/';
+            if (preg_match('/\A\.update-[0-9a-f]+\z/', $stagingName) === 1 && is_file($backup . 'complete') && is_file($backup . 'api.php')
+                && strpos((string) file_get_contents($backup . 'api.php'), "\$defaultVersion = '" . $name . "';") !== false)
+                return $name;
+        }
+    }
+    return null;
+}
+
 $isPreflight = $_SERVER['REQUEST_METHOD'] === 'OPTIONS' || $_SERVER['REQUEST_METHOD'] === 'HEAD';
 
 if (count($requestURL) > 0) {
@@ -195,12 +223,18 @@ if (count($requestURL) > 0) {
             exit;
         error(404, 'The handler provided could not be found');
     }
+    $route = strtolower(implode('/', array_slice($requestURL, 1)));
     $apiVersion = $defaultVersion;
-    if (isset($_GET['v']) && is_string($_GET['v']) && preg_match('/^\d+\.\d+\.\d+$/', $_GET['v']) && file_exists($_GET['v'] . '/handlers/' . $handler . '/environment.php') && file_exists($_GET['v'] . '/handlers/' . $handler . '/assets/module.php') && file_exists($_GET['v'] . '/handlers/' . $handler . '/assets/capabilities.php')) {
+    if (isset($_GET['v']) && is_string($_GET['v']) && preg_match('/^\d+\.\d+\.\d+$/', $_GET['v']) && isVersionFolderServable($_GET['v'], $handler)) {
         $apiVersion = $_GET['v'];
+    } else if (($route === '' || $route === 'auto-update') && !isset($_SERVER['HTTP_X_SMARTCARS_HEALTH_CHECK'])) {
+        // Until an update cut off after its api.php was in is checked, the version it replaced answers the probe and
+        // the nudge, so a release too broken to answer them is still checked and rolled back. The check itself asks for the installed one.
+        $previousVersion = interruptedUpdatePreviousVersion($defaultVersion, $handler);
+        if ($previousVersion !== null)
+            $apiVersion = $previousVersion;
     }
     $handlerFolder = $apiVersion . '/handlers/' . $handler;
-    $route = strtolower(implode('/', array_slice($requestURL, 1)));
 
     require_once($handlerFolder . '/assets/capabilities.php');
     $capabilities = routeCapabilities($route);

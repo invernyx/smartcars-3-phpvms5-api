@@ -97,6 +97,11 @@ served_version() {
     curl -s "$MODULE_URL/${1:-}" | jq -r .apiVersion
 }
 
+# GET / as the module's own health check asks it: always answered by the installed version.
+health_check_answer() {
+    curl -s -w '|%{http_code}' -H 'X-SmartCARS-Health-Check: 1' "$MODULE_URL/" | jq -Rr 'split("|") | ((.[0] | fromjson? | .apiVersion) // "-") + "|" + .[-1]'
+}
+
 expect_served() {
     local actual
     actual=$(served_version)
@@ -576,7 +581,7 @@ expect_result_like "$NEXT" '^failed: the script URL of this site is not known'
 expect_site_untouched "$before"
 [ "$(fake_github_hits asset)" = 0 ] || fail "the archive was downloaded"
 
-check "an update cut off after the new api.php was in: the next nudge removes the old version folder and its staging"
+check "an update cut off after the new api.php was in: the old version answers GET / and the next nudge, checks the new one and removes its own folder and staging"
 restore_module
 reset_auto_update
 fake_release "v$NEXT"
@@ -591,8 +596,13 @@ touch "$staging/backup/complete"
 chmod -R a+rwX "$MODULE_ROOT/$CURRENT"
 [ "$(served_version "?v=$CURRENT")" = "$CURRENT" ] || fail "the leftover folder does not answer as $CURRENT before the nudge"
 sql "UPDATE smartCARS3_AutoUpdate SET rolledBackVersion = '$NEXT', rolledBackReason = 'interrupted before the health check ended'"
+expect_served "$CURRENT"
+[ "$(health_check_answer)" = "$NEXT|200" ] || fail "the health check is answered $(health_check_answer), not by $NEXT"
+login 1 password >/dev/null || fail "the installed version does not sign a pilot in while the update is pending"
+fake_release "v$NEXT"
 run_update "v$NEXT"
-expect_result "$NEXT" 'skipped: already installed'
+expect_result "$NEXT" installed
+[ "$(fake_github_hits latest)" = 0 ] || fail "the old version asked GitHub"
 [ "$(rolled_back)" = '-|-' ] || fail "the installed release is still remembered as rolled back: $(rolled_back)"
 expect_no_leftovers "$NEXT"
 expect_served "$NEXT"
@@ -636,13 +646,15 @@ run_update "v$NEXT"
 expect_result_like "$NEXT" '^failed: the script URL of this site is not known'
 [ "$(rolled_back)" = "$NEXT|interrupted before the health check ended" ] || fail "the marker changed: $(rolled_back)"
 [ -f "$staging/backup/complete" ] && [ -f "$staging/backup/api.php" ] || fail "the backup was removed: $(module_listing)"
-expect_served "$NEXT"
+[ "$(health_check_answer)" = "$NEXT|200" ] || fail "the installed version answers $(health_check_answer)"
+expect_served "$CURRENT"
 [ "$(fake_github_hits latest)" = 0 ] || fail "GitHub was asked"
 set_module_config "'autoUpdate' => true"
 run_update "v$NEXT"
-expect_result "$NEXT" 'skipped: already installed'
+expect_result "$NEXT" installed
 [ "$(rolled_back)" = '-|-' ] || fail "the checked release is still remembered: $(rolled_back)"
 expect_no_leftovers "$NEXT"
+expect_served "$NEXT"
 
 check "a rollback that cannot put the old api.php back writes the ROLLBACK FAILED marker and keeps the backup and the new folder"
 restore_module
@@ -665,8 +677,36 @@ run_update "v$NEXT"
 expect_result_like "$NEXT" '^failed: the rollback of this release failed earlier'
 [ "$(rolled_back)" = "$NEXT|ROLLBACK FAILED: the health check answered 500" ] || fail "the marker changed: $(rolled_back)"
 [ -f "$staging/backup/complete" ] && [ -f "$staging/backup/api.php" ] || fail "the backup was removed: $(module_listing)"
-expect_served "$NEXT"
+[ "$(health_check_answer)" = "$NEXT|200" ] || fail "the installed version answers $(health_check_answer)"
+expect_served "$CURRENT"
 [ "$(fake_github_hits latest)" = 0 ] || fail "GitHub was asked"
+
+check "an interrupted update whose new version cannot answer at all: the old version answers the probe and the nudge, and rolls it back"
+restore_module
+reset_auto_update
+before=$(module_fingerprint)
+cut_off_after_switch 'interrupted before the health check ended'
+printf '<?php\nsmartcarsBrokenRelease();\n' > "$MODULE_ROOT/$NEXT/handlers/phpvms5/environment.php"
+[ "$(health_check_answer)" = '-|500' ] || fail "the broken release answers its health check with $(health_check_answer)"
+request GET /
+expect_status 200
+expect_json .apiVersion "$CURRENT"
+expect_json '.capabilities | index("auto-update") != null' true
+run_update "v$NEXT"
+expect_rolled_back "$before" 'the health check answered 500$'
+[ "$(fake_github_hits latest)" = 0 ] || fail "GitHub was asked during the rollback"
+[ "$(fake_github_hits asset)" = 0 ] || fail "a release was downloaded during the rollback"
+login 1 password >/dev/null || fail "the rolled-back version does not sign a pilot in"
+
+check "an interrupted update whose rollback marker was cleared: the old version still checks the new one before removing the backup"
+restore_module
+reset_auto_update
+before=$(module_fingerprint)
+cut_off_after_switch 'interrupted before the health check ended'
+reset_auto_update
+printf '<?php\nsmartcarsBrokenRelease();\n' > "$MODULE_ROOT/$NEXT/handlers/phpvms5/environment.php"
+run_update "v$NEXT"
+expect_rolled_back "$before" 'the health check answered 500$'
 
 check "an update cut off before the new api.php was in: the next nudge puts the replaced files back and removes the new folder"
 restore_module

@@ -102,7 +102,7 @@ function autoUpdateRedirectTarget($url, $location)
     return null;
 }
 
-function autoUpdateCurlRequest($url, $accept, $timeoutSec, $maxBytes, $sink)
+function autoUpdateCurlRequest($url, array $headers, $timeoutSec, $maxBytes, $sink)
 {
     $location = null;
     $received = 0;
@@ -110,7 +110,7 @@ function autoUpdateCurlRequest($url, $accept, $timeoutSec, $maxBytes, $sink)
     $curl = curl_init();
     curl_setopt_array($curl, array(
         CURLOPT_URL => $url,
-        CURLOPT_HTTPHEADER => array('Accept: ' . $accept),
+        CURLOPT_HTTPHEADER => $headers,
         CURLOPT_USERAGENT => AUTO_UPDATE_USER_AGENT,
         CURLOPT_FOLLOWLOCATION => false,
         CURLOPT_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
@@ -148,12 +148,12 @@ function autoUpdateCurlRequest($url, $accept, $timeoutSec, $maxBytes, $sink)
     return array('status' => $status, 'location' => $location);
 }
 
-function autoUpdateStreamRequest($url, $accept, $timeoutSec, $maxBytes, $sink)
+function autoUpdateStreamRequest($url, array $headers, $timeoutSec, $maxBytes, $sink)
 {
     $context = stream_context_create(array(
         'http' => array(
             'method' => 'GET',
-            'header' => 'Accept: ' . $accept . "\r\nUser-Agent: " . AUTO_UPDATE_USER_AGENT . "\r\nConnection: close\r\n",
+            'header' => implode("\r\n", $headers) . "\r\nUser-Agent: " . AUTO_UPDATE_USER_AGENT . "\r\nConnection: close\r\n",
             'timeout' => $timeoutSec,
             'follow_location' => 0,
             'ignore_errors' => true,
@@ -212,10 +212,11 @@ function autoUpdateHttpClient($hasCurl = null, $allowsUrlFopen = null)
  * One GET, following redirects itself so that every address on the way passes $isUrlAllowed (given the
  * address and the number of redirects so far) before it is asked. The body goes to $sinkPath, or into the
  * answer when that is null. TLS is always verified.
- * $client picks curl or PHP streams; null takes curl where it is installed.
+ * $client picks curl or PHP streams; null takes curl where it is installed. $extraHeaders are whole header lines.
  */
-function autoUpdateHttpGet($url, $accept, $timeoutSec, $maxBytes, $sinkPath, callable $isUrlAllowed, $maxRedirects, $client = null)
+function autoUpdateHttpGet($url, $accept, $timeoutSec, $maxBytes, $sinkPath, callable $isUrlAllowed, $maxRedirects, $client = null, array $extraHeaders = array())
 {
+    $headers = array_merge(array('Accept: ' . $accept), $extraHeaders);
     if ($client === null) {
         $client = autoUpdateHttpClient();
     }
@@ -233,8 +234,8 @@ function autoUpdateHttpGet($url, $accept, $timeoutSec, $maxBytes, $sinkPath, cal
         }
         try {
             $answer = $client === 'curl'
-                ? autoUpdateCurlRequest($url, $accept, $timeoutSec, $maxBytes, $sink)
-                : autoUpdateStreamRequest($url, $accept, $timeoutSec, $maxBytes, $sink);
+                ? autoUpdateCurlRequest($url, $headers, $timeoutSec, $maxBytes, $sink)
+                : autoUpdateStreamRequest($url, $headers, $timeoutSec, $maxBytes, $sink);
             $answer['body'] = null;
             if ($sinkPath === null) {
                 rewind($sink);

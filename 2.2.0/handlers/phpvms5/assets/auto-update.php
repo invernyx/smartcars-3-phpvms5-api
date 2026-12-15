@@ -34,6 +34,8 @@ define('AUTO_UPDATE_DOWNLOAD_TIMEOUT_SEC', 60);
 define('AUTO_UPDATE_HEALTH_TIMEOUT_SEC', 10);
 define('AUTO_UPDATE_HEALTH_ATTEMPTS', 3);
 define('AUTO_UPDATE_HEALTH_RETRY_SEC', 3);
+// api.php answers GET / with the installed version for it, never with the one an interrupted update replaced.
+define('AUTO_UPDATE_HEALTH_CHECK_HEADER', 'X-SmartCARS-Health-Check: 1');
 define('AUTO_UPDATE_STALE_RETRY_SEC', 5);
 define('AUTO_UPDATE_STAGING_PREFIX', '.update-');
 define('AUTO_UPDATE_STAGING_PATTERN', '/\A' . preg_quote(AUTO_UPDATE_STAGING_PREFIX, '/') . '[0-9a-f]+\z/');
@@ -672,7 +674,7 @@ function autoUpdateHealthAnswer($healthUrl)
         return isAutoUpdateHealthRedirectAllowed($healthUrl, $url);
     };
     try {
-        $answer = autoUpdateHttpGet($healthUrl, 'application/json', AUTO_UPDATE_HEALTH_TIMEOUT_SEC, AUTO_UPDATE_MAX_JSON_BYTES, null, $isAllowed, AUTO_UPDATE_MAX_HEALTH_REDIRECTS);
+        $answer = autoUpdateHttpGet($healthUrl, 'application/json', AUTO_UPDATE_HEALTH_TIMEOUT_SEC, AUTO_UPDATE_MAX_JSON_BYTES, null, $isAllowed, AUTO_UPDATE_MAX_HEALTH_REDIRECTS, null, array(AUTO_UPDATE_HEALTH_CHECK_HEADER));
     } catch (AutoUpdateFailure $e) {
         return array('version' => null, 'problem' => 'the health check failed: ' . $e->getMessage());
     }
@@ -866,7 +868,7 @@ function autoUpdateRecoverInterrupted(Database &$database, $root, $installed)
         return false;
     }
     $healthUrl = autoUpdateHealthUrl();
-    // The version answered this nudge, so it runs: it is kept, with its backup and its marker, until it can be checked.
+    // Never rolled back unchecked: it is kept, with its backup and its marker, until it can be checked.
     if ($healthUrl === null) {
         throw new AutoUpdateFailure('the script URL of this site is not known, so the interrupted update could not be checked (set scriptUrl in smartcars-config.php)');
     }
@@ -879,6 +881,31 @@ function autoUpdateRecoverInterrupted(Database &$database, $root, $installed)
     });
     autoUpdateRollBack($database, $root, $installed, $previous['version'], $previous['staging'], $problem);
     return true;
+}
+
+/**
+ * Run by the version an update cut off after its api.php was in replaced, whose folder holds the backup:
+ * the update's health check, then the rollback, or its end as the update would have ended it. The marker
+ * of the backup goes first, so that api.php stops sending requests here before any of this code is removed.
+ */
+function autoUpdateFinishInterrupted(Database &$database, $root, $installed, array $previous, $isRemembered)
+{
+    if (autoUpdateRecoverInterrupted($database, $root, $installed)) {
+        return;
+    }
+    autoUpdateOnLiveConnection($database, function () {
+    });
+    // @: a marker that cannot be removed warns; its answer is checked.
+    if (!@unlink($previous['staging'] . '/backup/' . AUTO_UPDATE_BACKUP_COMPLETE_FILE)) {
+        throw new AutoUpdateFailure('the backup in the folder ' . $previous['version'] . ' could not be retired');
+    }
+    $isOldFolderRemoved = autoUpdateDeleteTree($root . '/' . $previous['version']);
+    autoUpdateFinish(
+        $database,
+        $installed,
+        $isOldFolderRemoved ? 'installed' : 'installed; the folder ' . $previous['version'] . ' could not be removed, the next update check tries again',
+        $isRemembered ? array('rolledBackVersion' => null, 'rolledBackReason' => null) : array()
+    );
 }
 
 /**
@@ -896,27 +923,33 @@ function runAutoUpdate(Database &$database, $tagHint)
         if ($installed === null) {
             throw new AutoUpdateFailure('the installed version could not be read from api.php');
         }
-        // A leftover version folder still answers ?v=: its code must not clean up or switch the installed one.
-        if ($running !== $installed) {
+        // A leftover version folder still answers ?v=: its code must not clean up or switch the installed one,
+        // unless it holds the backup of an update to the installed one that was cut off (api.php sends it the nudge).
+        $previous = $running === $installed ? null : autoUpdatePreviousBackup($root, $installed);
+        if ($running !== $installed && ($previous === null || $previous['version'] !== $running)) {
             throw new AutoUpdateFailure('version ' . $running . ' was asked to update while ' . $installed . ' is installed');
         }
         // An update cut off after its api.php was in left its release, now the installed one, remembered.
         $state = autoUpdateRolledBackRelease($database);
-        if ($state['rolledBackVersion'] === $installed) {
-            if (strpos((string) $state['rolledBackReason'], AUTO_UPDATE_ROLLBACK_FAILED_PREFIX) === 0) {
-                $version = $installed;
-                throw new AutoUpdateFailure('the rollback of this release failed earlier, copy the module\'s files again by hand');
+        $isRemembered = $state['rolledBackVersion'] === $installed;
+        if ($isRemembered && strpos((string) $state['rolledBackReason'], AUTO_UPDATE_ROLLBACK_FAILED_PREFIX) === 0) {
+            $version = $installed;
+            throw new AutoUpdateFailure('the rollback of this release failed earlier, copy the module\'s files again by hand');
+        }
+        if ($previous !== null) {
+            $version = $installed;
+            autoUpdateFinishInterrupted($database, $root, $installed, $previous, $isRemembered);
+            return;
+        }
+        if ($isRemembered && $state['rolledBackReason'] === AUTO_UPDATE_INTERRUPTED_REASON) {
+            $version = $installed;
+            if (autoUpdateRecoverInterrupted($database, $root, $installed)) {
+                return;
             }
-            if ($state['rolledBackReason'] === AUTO_UPDATE_INTERRUPTED_REASON) {
-                $version = $installed;
-                if (autoUpdateRecoverInterrupted($database, $root, $installed)) {
-                    return;
-                }
-                $version = null;
-            }
+            $version = null;
         }
         autoUpdateCleanLeftovers($root, $installed);
-        if ($state['rolledBackVersion'] === $installed) {
+        if ($isRemembered) {
             autoUpdateSaveState($database, array('rolledBackVersion' => null, 'rolledBackReason' => null));
         }
 
