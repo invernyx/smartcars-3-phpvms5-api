@@ -236,8 +236,16 @@ restore_renamed_tables() {
     done
 }
 
+# The same for a column a check renamed away.
+restore_renamed_columns() {
+    if [ "$(sql "SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'smartCARS3_OngoingFlights' AND COLUMN_NAME = 'headingAway'")" = 1 ]; then
+        sql "ALTER TABLE smartCARS3_OngoingFlights CHANGE headingAway heading FLOAT NOT NULL"
+    fi
+}
+
 reset_fixtures() {
     restore_renamed_tables
+    restore_renamed_columns
     if ! "${MYSQL[@]}" < /seed.sql; then
         echo "reset_fixtures: loading seed.sql failed" >&2
         exit 2
@@ -247,16 +255,8 @@ reset_fixtures() {
 set_config() {
     if [ ! -f "$OVERRIDES_FILE" ]; then
         echo '<?php' > "$OVERRIDES_FILE"
-# The same for a column a check renamed away.
-restore_renamed_columns() {
-    if [ "$(sql "SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'smartCARS3_OngoingFlights' AND COLUMN_NAME = 'headingAway'")" = 1 ]; then
-        sql "ALTER TABLE smartCARS3_OngoingFlights CHANGE headingAway heading FLOAT NOT NULL"
-    fi
-}
-
     fi
     echo "Config::Set('$1', $2);" >> "$OVERRIDES_FILE"
-    restore_renamed_columns
 }
 
 clear_config() {
