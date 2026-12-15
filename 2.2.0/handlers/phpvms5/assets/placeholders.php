@@ -15,24 +15,18 @@ define('FREE_FLIGHT_DEFAULT_NUMBER', 'FREE');
 // Answers true when the lock is held, false on a timeout, null when MySQL could not be asked.
 function lockFreeFlights(Database $database, $name)
 {
-    try {
-        $lock = $database->fetch('SELECT GET_LOCK(?, ?) AS isObtained', array(moduleLockName($name), BID_LOCK_TIMEOUT_SECONDS));
-    } catch (Exception $e) {
-        error_log('smartCARS: the ' . $name . ' lock could not be taken: ' . $e->getMessage());
+    $lock = $database->fetch('SELECT GET_LOCK(?, ?) AS isObtained', array(moduleLockName($name), BID_LOCK_TIMEOUT_SECONDS));
+    if ($lock === null) {
+        error_log('smartCARS: the ' . $name . ' lock could not be taken: ' . describeDatabaseError($database));
         return null;
     }
-    if ($lock === null)
-        return null;
     return intval($lock[0]['isObtained']) === 1;
 }
 
 function unlockFreeFlights(Database $database, $name)
 {
-    try {
-        $database->fetch('SELECT RELEASE_LOCK(?)', array(moduleLockName($name)));
-    } catch (Exception $e) {
-        error_log('smartCARS: the ' . $name . ' lock could not be released: ' . $e->getMessage());
-    }
+    // A release that fails is left: MySQL frees the lock with the connection at the end of the request.
+    $database->fetch('SELECT RELEASE_LOCK(?)', array(moduleLockName($name)));
 }
 
 function freeFlightAircraftId(Database $database)

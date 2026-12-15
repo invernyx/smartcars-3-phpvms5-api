@@ -42,8 +42,8 @@ function tokenHash($token)
     return hash('sha256', $token);
 }
 
-// Database::fetch answers null for a failed statement, and both it and execute throw when the statement
-// cannot be prepared: either way the token request fails rather than reading a failure as "no token".
+// Database::fetch answers null and Database::execute the exception for a failed statement: either way the
+// token request fails rather than reading a failure as "no token".
 function tokenStoreFetch(Database $database, $statement, array $parameters)
 {
     $rows = $database->fetch($statement, $parameters);
@@ -160,12 +160,8 @@ function issueToken(Database $database, array $pilot, $deviceReference, $isLink)
         rollBackTokenIssue($database);
         throw $e;
     } finally {
-        try {
-            $database->fetch('SELECT RELEASE_LOCK(?)', array($lockName));
-        } catch (Throwable $e) {
-            // MySQL frees the lock with the connection at the end of the request anyway.
-            error_log('smartCARS: the token lock could not be released: ' . describeTokenFailure($e));
-        }
+        // A release that fails is left: MySQL frees the lock with the connection at the end of the request.
+        $database->fetch('SELECT RELEASE_LOCK(?)', array($lockName));
     }
     cleanIdleTokens($database);
     return $token;

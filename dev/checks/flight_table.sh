@@ -141,6 +141,15 @@ sql 'RENAME TABLE smartCARS3_Flights TO smartCARS3_FlightsAway'
 request POST flights/start "{\"bidID\":$bid_id}" "$session"
 sql 'RENAME TABLE smartCARS3_FlightsAway TO smartCARS3_Flights'
 expect_status 500
+expect_log "the flight row for pilot 1 could not be written: PDOException: SQLSTATE[42S02]"
+
+check "flights/divert answers 500 and logs the database error when the flight row cannot be read"
+session=$(login 1 password)
+sql 'RENAME TABLE smartCARS3_Flights TO smartCARS3_FlightsAway'
+request POST flights/divert '{"uuid":"unreadable1"}' "$session"
+sql 'RENAME TABLE smartCARS3_FlightsAway TO smartCARS3_Flights'
+expect_status 500
+expect_log "the flight row of pilot 1 could not be read: PDOException: SQLSTATE[42S02]"
 
 check "The four new routes are whitelisted and need a session"
 for route in flights/free/start flights/divert pireps/analyses pireps/analyses/search; do

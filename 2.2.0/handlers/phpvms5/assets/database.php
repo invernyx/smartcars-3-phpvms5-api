@@ -3,6 +3,7 @@
 // PHP 5
 class Database {
     private $connection = null;
+    private $lastError = null;
 
     function __construct($databaseName, $databaseHost, $databaseUsername, $databasePassword) {
         // $databaseName - This is the name of the database that you are connecting to.
@@ -23,7 +24,8 @@ class Database {
             try {
                 $query = $this->connection->prepare($userQuery);
                 $query->execute($data);
-            } catch (Exception $e ) {
+            } catch (Exception $e) {
+                $this->lastError = $e;
                 return $e;
             }
             $query->closeCursor();
@@ -46,7 +48,8 @@ class Database {
                         array_push($results, $row);
                     }
                 }
-            } catch (Exception $e ) {
+            } catch (Exception $e) {
+                $this->lastError = $e;
                 return null;
             }
             $query->closeCursor();
@@ -64,6 +67,7 @@ class Database {
                 $query = $this->connection->prepare('CREATE TABLE IF NOT EXISTS ' . $tbl . ' (' . $vars . ')');
                 $query->execute();
             } catch (Exception $e) {
+                $this->lastError = $e;
                 return null;
             }
             $query->closeCursor();
@@ -80,6 +84,7 @@ class Database {
                 $query = $this->connection->prepare('DROP TABLE IF EXISTS ' . $tbl);
                 $query->execute();
             } catch (Exception $e) {
+                $this->lastError = $e;
                 return null;
             }
             $query->closeCursor();
@@ -119,6 +124,7 @@ class Database {
                 $query = $this->connection->prepare($sql);
                 $query->execute($newData);
             } catch (Exception $e) {
+                $this->lastError = $e;
                 return null;
             }
             $query->closeCursor();
@@ -158,6 +164,7 @@ class Database {
                 $query = $this->connection->prepare($sql);
                 $query->execute($newData);
             } catch (Exception $e) {
+                $this->lastError = $e;
                 return null;
             }
             $query->closeCursor();
@@ -182,12 +189,17 @@ class Database {
                     }
                 }
             } catch (Exception $e) {
+                $this->lastError = $e;
                 return null;
             }
             $query->closeCursor();
             return $results;
         }
         return null;
+    }
+
+    public function lastError() {
+        return $this->lastError;
     }
 
     public function beginTransaction() {

@@ -17,6 +17,12 @@ function runModuleStatement(Database $database, $statement, $parameters = array(
     return $result === true;
 }
 
+function describeDatabaseError(Database $database)
+{
+    $error = $database->lastError();
+    return $error === null ? 'no error recorded' : get_class($error) . ': ' . $error->getMessage();
+}
+
 function moduleColumnExists(Database $database, $table, $column)
 {
     $columns = $database->fetch('SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?', array($table, $column));

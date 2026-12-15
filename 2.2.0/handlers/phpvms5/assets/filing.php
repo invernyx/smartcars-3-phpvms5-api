@@ -14,18 +14,17 @@ function withModuleLock(Database $database, $name, $label, callable $work)
 {
     $lockName = moduleLockName($name);
     $lock = $database->fetch('SELECT GET_LOCK(?, ?) AS isObtained', array($lockName, BID_LOCK_TIMEOUT_SECONDS));
-    if ($lock === null)
+    if ($lock === null) {
+        error_log('smartCARS: the lock on ' . $label . ' could not be taken: ' . describeDatabaseError($database));
         error(500, 'The flight could not be locked');
+    }
     if (intval($lock[0]['isObtained']) !== 1)
         refuse(409, 'This flight is being filed, try again in a moment', 'flight_busy');
 
     // A refusal inside $work exits without coming back here; MySQL releases the lock when the request's connection closes.
     $result = $work();
-    try {
-        $database->fetch('SELECT RELEASE_LOCK(?)', array($lockName));
-    } catch (Exception $e) {
-        error_log('smartCARS: the lock on ' . $label . ' could not be released: ' . $e->getMessage());
-    }
+    // A release that fails is left: MySQL frees the lock with the connection at the end of the request.
+    $database->fetch('SELECT RELEASE_LOCK(?)', array($lockName));
     return $result;
 }
 
@@ -59,7 +58,7 @@ function fetchAfterFiling(Database $database, $query, $parameters)
 {
     $rows = $database->fetch($query, $parameters);
     if ($rows === null)
-        error_log('smartCARS: ' . $query . ' failed');
+        error_log('smartCARS: ' . $query . ' failed: ' . describeDatabaseError($database));
     return $rows;
 }
 

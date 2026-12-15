@@ -248,12 +248,8 @@ function withRegistrationLock(Database $database, callable $register)
     try {
         return $register();
     } finally {
-        try {
-            $database->fetch('SELECT RELEASE_LOCK(?)', array($lockName));
-        } catch (Throwable $e) {
-            // MySQL frees the lock with the connection at the end of the request anyway.
-            error_log('smartCARS: the registration lock could not be released: ' . describeTokenFailure($e));
-        }
+        // A release that fails is left: MySQL frees the lock with the connection at the end of the request.
+        $database->fetch('SELECT RELEASE_LOCK(?)', array($lockName));
     }
 }
 

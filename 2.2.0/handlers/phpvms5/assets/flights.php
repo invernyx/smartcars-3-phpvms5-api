@@ -37,7 +37,7 @@ function createFlight(Database $database, array $fields)
         $row[$name] = isset($fields[$name]) ? intval($fields[$name]) : null;
     if ($database->insert('smartCARS3_Flights', $row) === true)
         return $row['uuid'];
-    error_log('smartCARS: the flight row for pilot ' . $row['pilotID'] . ' could not be written');
+    error_log('smartCARS: the flight row for pilot ' . $row['pilotID'] . ' could not be written: ' . describeDatabaseError($database));
     return false;
 }
 
@@ -47,7 +47,7 @@ function findFlight(Database $database, $pilotId, $uuid)
         return null;
     $rows = $database->fetch('SELECT * FROM smartCARS3_Flights WHERE uuid = ? AND pilotID = ?', array($uuid, $pilotId));
     if ($rows === null) {
-        error_log('smartCARS: the flight row of pilot ' . intval($pilotId) . ' could not be read');
+        error_log('smartCARS: the flight row of pilot ' . intval($pilotId) . ' could not be read: ' . describeDatabaseError($database));
         return false;
     }
     foreach ($rows as $row) {
@@ -134,7 +134,7 @@ function readRows(Database $database, $query, array $parameters)
 {
     $rows = $database->fetch($query, $parameters);
     if ($rows === null)
-        error_log('smartCARS: ' . $query . ' failed');
+        error_log('smartCARS: ' . $query . ' failed: ' . describeDatabaseError($database));
     return $rows;
 }
 
