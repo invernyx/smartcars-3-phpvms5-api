@@ -163,7 +163,7 @@ function assertData($source, $data)
             }
         }
         if (!$valid)
-            array_push($invalidData, $name . ' (expected `' . $type . '` [Raw Type: `' . gettype($source[$name]) . '`])');
+            array_push($invalidData, $name . ' (expected `' . $type . '` [Raw Type: `' . gettype($source[$name] ?? null) . '`])');
     }
 
     if (count($invalidData) > 0) {
@@ -209,13 +209,6 @@ if (count($requestURL) > 0) {
     if ($isPreflight)
         exit;
 
-    require_once($handlerFolder . '/environment.php');
-
-    if ($route === '') {
-        echo (json_encode(array('apiVersion' => $apiVersion, 'handler' => $handler, 'capabilities' => moduleCapabilities())));
-        exit;
-    }
-
     $routes = array(
         'pilot/login', 'pilot/resume', 'pilot/verify', 'pilot/statistics',
         'flights/book', 'flights/bookings', 'flights/cancel', 'flights/charter', 'flights/complete',
@@ -226,6 +219,17 @@ if (count($requestURL) > 0) {
         'smartcars/register', 'smartcars/token', 'smartcars/token/exchange', 'smartcars/token/revoke',
         'auto-update',
     );
+    if ($route !== '' && !in_array($route, $routes, true)) {
+        error(404, 'The handler provided could not be found');
+    }
+
+    require_once($handlerFolder . '/environment.php');
+
+    if ($route === '') {
+        echo (json_encode(array('apiVersion' => $apiVersion, 'handler' => $handler, 'capabilities' => moduleCapabilities())));
+        exit;
+    }
+
     $openRoutes = array('pilot/login', 'pilot/resume', 'pilot/verify');
     // Requests smartCARS signs, by the purpose their signature names; they carry no session.
     $signedRoutes = array('smartcars/register' => 'register', 'smartcars/token' => 'token', 'smartcars/token/exchange' => 'exchange', 'smartcars/token/revoke' => 'revoke');
@@ -233,9 +237,6 @@ if (count($requestURL) > 0) {
     $isNudgeRoute = $route === 'auto-update';
     // Each entry of a batch carries its own pilot's session; the request carries none.
     $isBatchRoute = $route === 'flights/update/batch';
-    if (!in_array($route, $routes, true)) {
-        error(404, 'The handler provided could not be found');
-    }
 
     require_once($handlerFolder . '/assets/database.php');
     require_once($handlerFolder . '/assets/module.php');
@@ -268,8 +269,10 @@ if (count($requestURL) > 0) {
             header('Allow: POST, OPTIONS, HEAD');
             refuse(405, 'Method not allowed', 'invalid_request');
         }
-        $json = json_decode(file_get_contents('php://input'), true);
-        $_POST = is_array($json) ? $json : array();
+        $input = file_get_contents('php://input');
+        // Decoded as arrays, {"updates": {"0": ...}} would pass for a list.
+        $raw = json_decode($input);
+        $_POST = is_object($raw) && isset($raw->updates) && is_array($raw->updates) ? json_decode($input, true) : array();
     } else if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $json = json_decode(file_get_contents('php://input'), true);
         if ($json !== null)

@@ -222,3 +222,43 @@ expect_status 401
 expect_json .message 'The session provided is not valid'
 request GET flights/update "" "$session"
 expect_status 405
+
+check "an entry missing a field answers its own 400 with no PHP notice"
+sleep 1
+sql "UPDATE phpvms_acarsdata SET alt = 1 WHERE pilotid IN (1, 7)"
+request POST flights/update/batch "$(batch_body \
+    "$(batch_entry "$session" "$(update_body "{\"uuid\":\"$uuid\"}" | jq -c 'del(.latitude)')")" \
+    "$(batch_entry "$other_session" "$(update_body "{\"uuid\":\"$other_uuid\",\"altitude\":19000}")")")"
+expect_status 200
+expect_json '.results[0].status' 400
+expect_json '.results[0].body.message' 'Invalid type for latitude (expected `latitude` [Raw Type: `NULL`])'
+expect_json '.results[1].status' 200
+expect_no_log 'Undefined index'
+[ "$(acars_row 1)" = "VMS100 KBOS Cruise 1" ] || fail "pilot 1's ACARS row changed: $(acars_row 1)"
+[ "$(acars_row 7)" = "VMS200 KJFK Cruise 19000" ] || fail "pilot 7's entry was not applied: $(acars_row 7)"
+
+check "updates sent as an object answer 422 invalid_request and apply nothing"
+sleep 1
+sql "UPDATE phpvms_acarsdata SET alt = 1 WHERE pilotid IN (1, 7)"
+before_1=$(positions 1)
+request POST flights/update/batch "$(jq -nc --argjson entry "$(batch_entry "$session" "$(update_body "{\"uuid\":\"$uuid\"}")")" '{updates: {"0": $entry}}')"
+expect_status 422
+expect_json .code invalid_request
+[ "$(acars_row 1)" = "VMS100 KBOS Cruise 1" ] || fail "pilot 1's ACARS row changed: $(acars_row 1)"
+[ "$(positions 1)" = "$before_1" ] || fail "a position was stored"
+
+check "an entry whose session cannot be checked answers 500 and is not counted as an invalid token"
+sleep 1
+sql "UPDATE phpvms_acarsdata SET alt = 1 WHERE pilotid IN (1, 7)"
+sql "RENAME TABLE smartCARS3_Tokens TO smartCARS3_TokensAway"
+request POST flights/update/batch "$(batch_body \
+    "$(batch_entry "$session" "$(update_body "{\"uuid\":\"$uuid\",\"altitude\":20000}")")" \
+    "$(batch_entry "guess-1" "$(update_body "{\"uuid\":\"$uuid\"}")")" \
+    "$(batch_entry "guess-2" "$(update_body "{\"uuid\":\"$uuid\"}")")" \
+    "$(batch_entry "guess-3" "$(update_body "{\"uuid\":\"$uuid\"}")")" \
+    "$(batch_entry "sct_$(printf 'A%.0s' $(seq 1 43))" "$(update_body "{\"uuid\":\"$uuid\"}")")")"
+sql "RENAME TABLE smartCARS3_TokensAway TO smartCARS3_Tokens"
+expect_status 200
+expect_json '[.results[].status] | map(tostring) | join(",")' '200,401,401,401,500'
+expect_json '.results[4].body.message' 'The session could not be checked'
+[ "$(acars_row 1)" = "VMS100 KBOS Cruise 20000" ] || fail "pilot 1's entry was not applied: $(acars_row 1)"

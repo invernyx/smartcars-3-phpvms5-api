@@ -247,6 +247,17 @@ request GET assets/module "" "$session"
 expect_status 404
 expect_json .message 'The handler provided could not be found'
 
+check "an unknown route answers 404 before phpVMS connects to the database"
+connections_before=$(sql "SHOW GLOBAL STATUS LIKE 'Connections'" | awk '{print $2}')
+request GET nope/nothing
+connections_after=$(sql "SHOW GLOBAL STATUS LIKE 'Connections'" | awk '{print $2}')
+expect_status 404
+expect_json .message 'The handler provided could not be found'
+[ "$connections_after" = "$((connections_before + 1))" ] || fail "the request opened $((connections_after - connections_before - 1)) database connections"
+request OPTIONS nope/nothing
+expect_status 200
+expect_empty_body
+
 check "a handler name that is not plain answers 404"
 site_request GET api/php.vms5/pilot/statistics "" "$session"
 expect_status 404
