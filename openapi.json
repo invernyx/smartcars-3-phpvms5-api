@@ -41,7 +41,7 @@
                                         },
                                         "capabilities": {
                                             "type": "array",
-                                            "description": "The optional features this backend supports, sorted: arrival-search, auto-update (only while the autoUpdate setting is on and the server can update the module: PHP's OpenSSL and Zip extensions, curl or allow_url_fopen, and write access to the module folder, its top-level files and every folder of the installed version), destination-routes, flight-destinations, flight-phases (flights/update accepts the generic phase names PRE_FLIGHT, TAXI_OUT, TAXI_IN and COMPLETE), flight-update-batch (flights/update/batch), flight-analyses, verified-analyses (only when PHP has OpenSSL), divert (only while the diversions setting is on), free-flights (only while the freeFlights setting is on), smartcars-tokens (only while the tokens setting is on) and smartcars-register (only while the registration and tokens settings are both on); the last two only while a bundled smartCARS public key loads as a P-256 key. The same names as the X-SmartCARS-Capability response header",
+                                            "description": "The optional features this backend supports, sorted: arrival-search, auto-update (only while the autoUpdate setting is on and the server can update the module: PHP's OpenSSL and Zip extensions, curl or allow_url_fopen, and write access to the module folder, its top-level files and every folder of the installed version), destination-routes, flight-destinations, flight-phases (flights/update accepts the generic phase names PRE_FLIGHT, TAXI_OUT, TAXI_IN and COMPLETE), flight-update-batch (flights/update/batch), flight-analyses, verified-analyses (only when PHP has OpenSSL), divert (only while the diversions setting is on), free-flights (only while the freeFlights setting is on), smartcars-tokens (only while the tokens setting is on) and smartcars-register (only while the registration and tokens settings are both on); the last two only while a bundled smartCARS public key loads as a P-256 key. This is the module-wide list: the X-SmartCARS-Capability header of this route names only its own subset (flight-phases, and auto-update, smartcars-register and smartcars-tokens while they are listed), and each other route's header names the capabilities of that route",
                                             "items": {
                                                 "type": "string"
                                             }
@@ -85,7 +85,7 @@
                             "format": "float",
                             "minimum": 0
                         },
-                        "description": "In hours. phpVMS 5 stores flight times as hours.minutes (2.30 is 2 h 30); they are compared in minutes"
+                        "description": "In hours. phpVMS 5 stores flight times as hours.minutes (2.30 is 2 h 30); they are compared with the flight time as answered, in decimal hours rounded to 2 decimals (2 h 30 is 2.5, 1 h 01 is 1.02), so a bound equal to the flightTime shown matches that flight"
                     },
                     {
                         "in": "query",
@@ -95,7 +95,7 @@
                             "format": "float",
                             "minimum": 0
                         },
-                        "description": "In hours. phpVMS 5 stores flight times as hours.minutes (2.30 is 2 h 30); they are compared in minutes"
+                        "description": "In hours. phpVMS 5 stores flight times as hours.minutes (2.30 is 2 h 30); they are compared with the flight time as answered, in decimal hours rounded to 2 decimals (2 h 30 is 2.5, 1 h 01 is 1.02), so a bound equal to the flightTime shown matches that flight"
                     },
                     {
                         "in": "query",
@@ -278,13 +278,13 @@
                                         "type": "number",
                                         "format": "float",
                                         "minimum": 0,
-                                        "description": "In hours. phpVMS 5 stores flight times as hours.minutes (2.30 is 2 h 30); they are compared in minutes"
+                                        "description": "In hours. phpVMS 5 stores flight times as hours.minutes (2.30 is 2 h 30); they are compared with the flight time as answered, in decimal hours rounded to 2 decimals (2 h 30 is 2.5, 1 h 01 is 1.02), so a bound equal to the flightTime shown matches that flight"
                                     },
                                     "maximumFlightTime": {
                                         "type": "number",
                                         "format": "float",
                                         "minimum": 0,
-                                        "description": "In hours. phpVMS 5 stores flight times as hours.minutes (2.30 is 2 h 30); they are compared in minutes"
+                                        "description": "In hours. phpVMS 5 stores flight times as hours.minutes (2.30 is 2 h 30); they are compared with the flight time as answered, in decimal hours rounded to 2 decimals (2 h 30 is 2.5, 1 h 01 is 1.02), so a bound equal to the flightTime shown matches that flight"
                                     },
                                     "minimumDistance": {
                                         "type": "number",
@@ -465,7 +465,7 @@
                             "format": "float",
                             "minimum": 0
                         },
-                        "description": "Routes form only. In hours. phpVMS 5 stores flight times as hours.minutes (2.30 is 2 h 30); they are compared in minutes"
+                        "description": "Routes form only. In hours. phpVMS 5 stores flight times as hours.minutes (2.30 is 2 h 30); they are compared with the flight time as answered, in decimal hours rounded to 2 decimals (2 h 30 is 2.5, 1 h 01 is 1.02), so a bound equal to the flightTime shown matches that flight"
                     },
                     {
                         "in": "query",
@@ -475,7 +475,7 @@
                             "format": "float",
                             "minimum": 0
                         },
-                        "description": "Routes form only. In hours. phpVMS 5 stores flight times as hours.minutes (2.30 is 2 h 30); they are compared in minutes"
+                        "description": "Routes form only. In hours. phpVMS 5 stores flight times as hours.minutes (2.30 is 2 h 30); they are compared with the flight time as answered, in decimal hours rounded to 2 decimals (2 h 30 is 2.5, 1 h 01 is 1.02), so a bound equal to the flightTime shown matches that flight"
                     },
                     {
                         "in": "query",
@@ -1127,8 +1127,7 @@
                                     "type": "array",
                                     "items": {
                                         "type": "object",
-                                        "$ref": "#/components/schemas/BidFlight",
-                                        "nullable": true
+                                        "$ref": "#/components/schemas/BidFlight"
                                     }
                                 }
                             }
@@ -1308,6 +1307,18 @@
                                     "timeRemaining",
                                     "route",
                                     "network"
+                                ],
+                                "anyOf": [
+                                    {
+                                        "required": [
+                                            "uuid"
+                                        ]
+                                    },
+                                    {
+                                        "required": [
+                                            "bidID"
+                                        ]
+                                    }
                                 ],
                                 "properties": {
                                     "bidID": {
@@ -1512,6 +1523,18 @@
                                                         "timeRemaining",
                                                         "route",
                                                         "network"
+                                                    ],
+                                                    "anyOf": [
+                                                        {
+                                                            "required": [
+                                                                "uuid"
+                                                            ]
+                                                        },
+                                                        {
+                                                            "required": [
+                                                                "bidID"
+                                                            ]
+                                                        }
                                                     ],
                                                     "properties": {
                                                         "bidID": {
@@ -1791,6 +1814,18 @@
                             "schema": {
                                 "type": "object",
                                 "required": [],
+                                "anyOf": [
+                                    {
+                                        "required": [
+                                            "uuid"
+                                        ]
+                                    },
+                                    {
+                                        "required": [
+                                            "bidID"
+                                        ]
+                                    }
+                                ],
                                 "properties": {
                                     "uuid": {
                                         "type": "string",
@@ -1904,6 +1939,18 @@
                                     "route",
                                     "flightLog",
                                     "flightData"
+                                ],
+                                "anyOf": [
+                                    {
+                                        "required": [
+                                            "uuid"
+                                        ]
+                                    },
+                                    {
+                                        "required": [
+                                            "bidID"
+                                        ]
+                                    }
                                 ],
                                 "properties": {
                                     "uuid": {
@@ -2502,12 +2549,15 @@
             "post": {
                 "security": [],
                 "summary": "Pilot Verify Session",
-                "description": "Verify a user session by providing the session ID with the database ID. A smartCARS token is accepted as the session and answered back unchanged, with an expiry 90 days ahead",
+                "description": "Verify a session of the pilot and answer the pilot's profile with it, unchanged. A smartCARS token is accepted as the session and answered back unchanged, with an expiry 90 days ahead",
                 "requestBody": {
                     "content": {
                         "application/json": {
                             "schema": {
                                 "type": "object",
+                                "required": [
+                                    "session"
+                                ],
                                 "properties": {
                                     "session": {
                                         "type": "string",
@@ -2553,12 +2603,15 @@
             "post": {
                 "security": [],
                 "summary": "Pilot Resume Session",
-                "description": "Resume a user session by providing the session ID with the database ID. The session ID will be reset during this transaction. A smartCARS token is answered back unchanged as the session, never swapped for a new session, with an expiry 90 days ahead",
+                "description": "Resume a session of the pilot: a new 7-day session is issued, and the session sent stays valid until it expires. A session stored by version 1.0.x of this module is answered back unchanged, with its own expiry, until it expires or the pilot's password changes: the pilot then signs in again. A smartCARS token is answered back unchanged as the session, never swapped for a new session, with an expiry 90 days ahead",
                 "requestBody": {
                     "content": {
                         "application/json": {
                             "schema": {
                                 "type": "object",
+                                "required": [
+                                    "session"
+                                ],
                                 "properties": {
                                     "session": {
                                         "type": "string",
@@ -2742,7 +2795,7 @@
                         }
                     },
                     "429": {
-                        "description": "429 - Too many failed sign-ins for this pilot: 10 in a minute (`too_many_attempts`); the right password is refused too until the minute is over",
+                        "description": "429 - Too many failed sign-ins for this pilot: 10 within a minute of the first (`too_many_attempts`); the right password is refused too until that minute is over. Each attempt is counted before the password is checked, so attempts sent together cannot pass the limit",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -3020,21 +3073,29 @@
                                     ],
                                     "properties": {
                                         "title": {
-                                            "type": "string",
-                                            "nullable": true
+                                            "type": [
+                                                "string",
+                                                "null"
+                                            ]
                                         },
                                         "body": {
-                                            "type": "string",
-                                            "nullable": true
+                                            "type": [
+                                                "string",
+                                                "null"
+                                            ]
                                         },
                                         "postedAt": {
-                                            "type": "string",
-                                            "format": "date-time",
-                                            "nullable": true
+                                            "type": [
+                                                "string",
+                                                "null"
+                                            ],
+                                            "description": "As phpVMS stores it, YYYY-MM-DD HH:MM:SS with no time zone"
                                         },
                                         "postedBy": {
-                                            "type": "string",
-                                            "nullable": true,
+                                            "type": [
+                                                "string",
+                                                "null"
+                                            ],
                                             "description": "The author text stored with the news; null when it is empty"
                                         }
                                     }
@@ -3124,7 +3185,7 @@
                         "name": "status",
                         "schema": {
                             "type": "string",
-                            "pattern": "^Accepted|Pending|Rejected|Denied$"
+                            "pattern": "^([Aa][Cc][Cc][Ee][Pp][Tt][Ee][Dd]|[Pp][Ee][Nn][Dd][Ii][Nn][Gg]|[Rr][Ee][Jj][Ee][Cc][Tt][Ee][Dd]|[Dd][Ee][Nn][Ii][Ee][Dd])$"
                         },
                         "description": "The status of the PIREP to search for, compared without case; Denied means the same as Rejected"
                     },
@@ -3132,10 +3193,10 @@
                         "in": "query",
                         "name": "aircraft",
                         "schema": {
-                            "type": "string",
-                            "pattern": "^[A-Z]{1}[A-Z0-9]{1,3}$"
+                            "type": "integer",
+                            "minimum": 0
                         },
-                        "description": "The aircraft used for the PIREP"
+                        "description": "The phpVMS ID of the aircraft flown (the id of data/aircraft); a value that is not a number answers 400 invalid_request"
                     }
                 ],
                 "responses": {
@@ -3172,7 +3233,11 @@
                                             },
                                             "status": {
                                                 "type": "string",
-                                                "pattern": "^Accepted|Pending|Rejected$"
+                                                "enum": [
+                                                    "Pending",
+                                                    "Accepted",
+                                                    "Rejected"
+                                                ]
                                             },
                                             "submitDate": {
                                                 "type": "string",
@@ -3214,9 +3279,17 @@
                                                 "pattern": "^[A-Z]{4}$"
                                             },
                                             "aircraft": {
-                                                "type": "string",
-                                                "pattern": "^[A-Z]{1}[A-Z0-9]{1,3}$",
-                                                "nullable": true
+                                                "anyOf": [
+                                                    {
+                                                        "type": "integer",
+                                                        "format": "int32",
+                                                        "minimum": 0
+                                                    },
+                                                    {
+                                                        "type": "string"
+                                                    }
+                                                ],
+                                                "description": "The phpVMS ID of the aircraft flown; the stored text when it is not a number (a PIREP filed by another client)"
                                             },
                                             "flightTime": {
                                                 "type": "number",
@@ -3336,7 +3409,11 @@
                                             "description": "One line per event, <eventTimestamp> - <message>, built from the flight data the module stored at filing; for a PIREP without it, the lines of the PIREP's log"
                                         },
                                         "flightData": {
-                                            "type": "array",
+                                            "type": [
+                                                "array",
+                                                "null"
+                                            ],
+                                            "description": "The flight log events as the client filed them, stored as sent; null when the module holds no flight data for this PIREP (one filed on the website, or whose flight data could not be stored)",
                                             "items": {
                                                 "type": "object",
                                                 "required": [
@@ -3347,8 +3424,11 @@
                                                     "message"
                                                 ],
                                                 "properties": {
-                                                    "eventID": {
-                                                        "type": "string"
+                                                    "eventId": {
+                                                        "type": [
+                                                            "string",
+                                                            "integer"
+                                                        ]
                                                     },
                                                     "eventElapsedTime": {
                                                         "type": "number",
@@ -3356,10 +3436,13 @@
                                                     },
                                                     "eventTimestamp": {
                                                         "type": "string",
-                                                        "format": "date-time"
+                                                        "description": "As the client sent it"
                                                     },
                                                     "eventCondition": {
-                                                        "type": "string"
+                                                        "type": [
+                                                            "string",
+                                                            "null"
+                                                        ]
                                                     },
                                                     "message": {
                                                         "type": "string"
@@ -3368,7 +3451,11 @@
                                             }
                                         },
                                         "locationData": {
-                                            "type": "array",
+                                            "type": [
+                                                "array",
+                                                "null"
+                                            ],
+                                            "description": "The flight's positions; null when the module stored no flight data for this PIREP",
                                             "items": {
                                                 "type": "object",
                                                 "required": [
@@ -3930,7 +4017,7 @@
                 "tags": [
                     "smartCARS registration and tokens"
                 ],
-                "description": "Sent by the smartCARS servers only, never by the smartCARS app: the request is signed for this site's smartCARS script URL and for this route's purpose (register), and checked against the public keys bundled in the module (assets/smartcars-keys.php); there is nothing to configure besides the settings. The body is the raw JSON text the signature covers, at most 4096 bytes, read as sent (never as form fields). POST only: another method answers 405 invalid_request, OPTIONS and HEAD the capability header. Creates a pilot from the email address and name of a smartCARS account, through phpVMS 5's own registration steps: the pilot is accepted or waits for approval according to phpVMS's PILOT_AUTO_CONFIRM, the registration_precomplete and registration_complete events fire, phpVMS's emails go out (a pending pilot gets the confirmation email, an accepted one the welcome email, the admin the new-registration email), and the pilot gets a random password nobody knows (to use the website, the pilot gets one from phpVMS's password reset). The name is split at its last space into first and last name (a single word: an empty last name), and stored as phpVMS's registration page stores it on any server: each part cut to 25 characters, a character the site's latin1 tables cannot hold stored as '?'. The airline is the registrationAirline setting, else the site's only enabled airline; the hub is the registrationHub setting, else the site's only hub. The answer carries a session of the new pilot that lasts 30 days, which smartCARS exchanges for a smartCARS token at once (smartcars/token/exchange). An address that already belongs to a pilot, in any case, is refused and nothing changes. Pilots are created one at a time, at most 30 per hour, and at most 60 requests an hour are told that an address already has a pilot; a creation that failed still counts toward the 30. Only available while the registration and tokens settings are both on (capability smartcars-register).",
+                "description": "Sent by the smartCARS servers only, never by the smartCARS app: the request is signed for this site's smartCARS script URL and for this route's purpose (register), and checked against the public keys bundled in the module (assets/smartcars-keys.php); there is nothing to configure besides the settings. The body is the raw JSON text the signature covers, at most 4096 bytes, read as sent (never as form fields). POST only: another method answers 405 invalid_request, OPTIONS and HEAD the capability header. Creates a pilot from the email address and name of a smartCARS account, through phpVMS 5's own registration steps: the pilot is accepted or waits for approval according to phpVMS's PILOT_AUTO_CONFIRM, the registration_precomplete and registration_complete events fire, phpVMS's emails go out (a pending pilot gets the confirmation email, an accepted one the welcome email, the admin the new-registration email; phpVMS's mail function reports no delivery failure, so a registration succeeds whether or not the mail server took them), and the pilot gets a random password nobody knows (to use the website, the pilot gets one from phpVMS's password reset). The name is split at its last space into first and last name (a single word: an empty last name), and stored as phpVMS's registration page stores it on any server: each part cut to 25 characters, a character the site's latin1 tables cannot hold stored as '?'. The airline is the registrationAirline setting, else the site's only enabled airline; the hub is the registrationHub setting, else the site's only hub. The answer carries a session of the new pilot that lasts 30 days, which smartCARS exchanges for a smartCARS token at once (smartcars/token/exchange). An address that already belongs to a pilot, in any case, is refused and nothing changes. Pilots are created one at a time, at most 30 per hour, and at most 60 requests an hour are told that an address already has a pilot; a creation that failed still counts toward the 30. Only available while the registration and tokens settings are both on (capability smartcars-register).",
                 "parameters": [
                     {
                         "$ref": "#/components/parameters/SmartcarsKeyId"
@@ -4080,7 +4167,7 @@
                         }
                     },
                     "429": {
-                        "description": "429 - 30 pilots were registered from smartCARS in the last hour, or 60 requests in the last hour were answered email_registered (code too_many_registrations). Past either limit no address is looked up",
+                        "description": "429 - 30 pilots were registered from smartCARS in the last hour, or 60 requests in the last hour were answered email_registered (code too_many_registrations). Past either limit no address is looked up; the limits are checked again once the registration lock is taken, so a registration that waited for another one is refused the same way",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -4090,7 +4177,7 @@
                         }
                     },
                     "500": {
-                        "description": "500 - The registration failed (code registration_failed). A failure before phpVMS's first registration step ran keeps nothing, so the same registration can be sent again later; a failure in one of phpVMS's later steps (an email, an add-on's registration_complete listener) keeps the pilot, as the registration page would, and the pilot then links the airline with the password phpVMS's password reset gives. PHP's error log has the class of the error and the SQLSTATE of a database error",
+                        "description": "500 - The registration failed (code registration_failed). A failure before phpVMS's first registration step ran keeps nothing, so the registration can be sent again later, signed anew with a new nonce, expiry and signature (this request's nonce is used up, so the same request answers 401 signature_refused); a failure in one of phpVMS's later steps (an add-on's registration_complete listener, for example) keeps the pilot, as the registration page would, and the pilot then links the airline with the password phpVMS's password reset gives. PHP's error log has the class of the error and the SQLSTATE of a database error",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -4131,7 +4218,7 @@
                 "tags": [
                     "smartCARS registration and tokens"
                 ],
-                "description": "Sent by the smartCARS servers only, never by the smartCARS app: the request is signed for this site's smartCARS script URL and for this route's purpose (token), and checked against the public keys bundled in the module (assets/smartcars-keys.php); there is nothing to configure besides the settings. The body is the raw JSON text the signature covers, at most 4096 bytes, read as sent (never as form fields). POST only: another method answers 405 invalid_request, OPTIONS and HEAD the capability header. Issues a new smartCARS token for the pilot a valid smartCARS token belongs to, for a device. A pilot is never named by id alone: the token is the proof. The token presented stays valid, unless it was issued for the same device. At most 20 device tokens per pilot: the oldest go first, never the one just issued. Only available while the tokens setting is on (capability smartcars-tokens).",
+                "description": "Sent by the smartCARS servers only, never by the smartCARS app: the request is signed for this site's smartCARS script URL and for this route's purpose (token), and checked against the public keys bundled in the module (assets/smartcars-keys.php); there is nothing to configure besides the settings. The body is the raw JSON text the signature covers, at most 4096 bytes, read as sent (never as form fields). POST only: another method answers 405 invalid_request, OPTIONS and HEAD the capability header. Issues a new smartCARS token for the pilot a valid smartCARS token belongs to, for a device. A pilot is never named by id alone: the token is the proof. The token presented stays valid, unless it was issued for the same device. At most 20 device tokens per pilot: the oldest go first (tokens issued in the same second in no set order), never the one just issued. The issue is one transaction: one that fails leaves the pilot's tokens as they were. Only available while the tokens setting is on (capability smartcars-tokens).",
                 "parameters": [
                     {
                         "$ref": "#/components/parameters/SmartcarsKeyId"
@@ -4252,7 +4339,7 @@
                         }
                     },
                     "500": {
-                        "description": "500 - The token could not be issued: the database failed (code token_failed). No token is issued, so the same request can be sent again later; PHP's error log has the class of the error and the SQLSTATE of a database error, never the token, the session or the device reference",
+                        "description": "500 - The token could not be issued: the database failed (code token_failed). No token is issued and the pilot's tokens are left as they were (the issue is one transaction), so the request can be sent again later, signed anew with a new nonce, expiry and signature (this request's nonce is used up, so the same request answers 401 signature_refused); PHP's error log has the class of the error and the SQLSTATE of a database error, never the token, the session or the device reference",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -4415,7 +4502,7 @@
                         }
                     },
                     "500": {
-                        "description": "500 - The token could not be issued: the database failed (code token_failed). No token is issued, so the same request can be sent again later; PHP's error log has the class of the error and the SQLSTATE of a database error, never the token, the session or the device reference",
+                        "description": "500 - The token could not be issued: the database failed (code token_failed). No token is issued and the pilot's tokens are left as they were (the issue is one transaction), so the request can be sent again later, signed anew with a new nonce, expiry and signature (this request's nonce is used up, so the same request answers 401 signature_refused); PHP's error log has the class of the error and the SQLSTATE of a database error, never the token, the session or the device reference",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -4505,7 +4592,7 @@
                         }
                     },
                     "500": {
-                        "description": "500 - The token could not be deleted: the database failed (code token_failed). The token may still work, so the same request is to be sent again later; PHP's error log has the class of the error and the SQLSTATE of a database error, never the token",
+                        "description": "500 - The token could not be deleted: the database failed (code token_failed). The token may still work, so the request is to be sent again later, signed anew with a new nonce, expiry and signature (this request's nonce is used up, so the same request answers 401 signature_refused); PHP's error log has the class of the error and the SQLSTATE of a database error, never the token",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -4762,9 +4849,11 @@
                         "description": "The aircraft's registration"
                     },
                     "serviceCeiling": {
-                        "type": "integer",
+                        "type": [
+                            "integer",
+                            "null"
+                        ],
                         "format": "int32",
-                        "nullable": true,
                         "description": "Always null: phpVMS 5 has no service ceiling for an aircraft"
                     },
                     "maximumPassengers": {
@@ -4778,23 +4867,28 @@
                         "description": "In lbs, converted from kg when CARGO_UNITS is kg or kgs"
                     },
                     "minimumRank": {
-                        "oneOf": [
+                        "anyOf": [
                             {
                                 "type": "string"
                             },
                             {
                                 "type": "integer"
+                            },
+                            {
+                                "type": "null"
                             }
                         ],
-                        "nullable": true,
                         "description": "The name of the lowest rank allowed on the aircraft, its ID when no rank has it, null when none is set. restriction says whether the signed-in pilot may fly it"
                     },
                     "restriction": {
-                        "type": "string",
-                        "enum": [
-                            "rank"
+                        "type": [
+                            "string",
+                            "null"
                         ],
-                        "nullable": true,
+                        "enum": [
+                            "rank",
+                            null
+                        ],
                         "description": "rank when RESTRICT_AIRCRAFT_RANKS is on and the aircraft's rank level is above the signed-in pilot's; null when the pilot may fly it. A client treats any other value, or none, as allowed"
                     }
                 }
@@ -4990,12 +5084,16 @@
                         "type": "integer"
                     },
                     "rankImage": {
-                        "type": "string",
-                        "nullable": true
+                        "type": [
+                            "string",
+                            "null"
+                        ]
                     },
                     "avatar": {
-                        "type": "string",
-                        "nullable": true
+                        "type": [
+                            "string",
+                            "null"
+                        ]
                     },
                     "session": {
                         "type": "string",
@@ -5406,7 +5504,7 @@
                     "type": "string",
                     "pattern": "^[0-9a-f]{32}$"
                 },
-                "description": "16 random bytes as 32 lowercase hex characters; a nonce the site has already seen is refused"
+                "description": "16 random bytes as 32 lowercase hex characters; a nonce the site has already seen is refused. The site keeps each nonce until 120 seconds after its expiry, and refuses a request whose nonce it could only store later than that"
             },
             "SmartcarsExpires": {
                 "name": "X-SmartCARS-Expires",
