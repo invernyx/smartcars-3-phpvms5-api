@@ -14,11 +14,40 @@ if ($version === null) {
 require_once MODULE_DIR . '/' . $version . '/handlers/phpvms5/assets/signed-requests.php';
 
 $base = sys_get_temp_dir() . '/script-url-check-' . bin2hex(random_bytes(8));
-foreach (array('/site/smartcars', '/site/tools/smartcars', '/site2/smartcars', '/elsewhere/smartcars') as $folder) {
-    mkdir($base . $folder, 0700, true);
+
+function removeFixtures($base)
+{
+    foreach (array('/site-link', '/site/linked-out') as $link) {
+        if (is_link($base . $link)) {
+            unlink($base . $link);
+        }
+    }
+    foreach (array('/site/tools/smartcars', '/site/tools', '/site/smartcars', '/site', '/site2/smartcars', '/site2', '/elsewhere/smartcars', '/elsewhere', '') as $folder) {
+        if (is_dir($base . $folder)) {
+            rmdir($base . $folder);
+        }
+    }
 }
-symlink($base . '/site', $base . '/site-link');
-symlink($base . '/elsewhere/smartcars', $base . '/site/linked-out');
+
+// A missing folder or link would make the cases expecting null pass through the missing-path branch instead.
+function failFixture($base, $path)
+{
+    removeFixtures($base);
+    http_response_code(500);
+    echo json_encode(array('error' => 'fixture setup failed: ' . $path));
+    exit;
+}
+
+foreach (array('/site/smartcars', '/site/tools/smartcars', '/site2/smartcars', '/elsewhere/smartcars') as $folder) {
+    if (!@mkdir($base . $folder, 0700, true)) {
+        failFixture($base, $folder);
+    }
+}
+foreach (array('/site-link' => '/site', '/site/linked-out' => '/elsewhere/smartcars') as $link => $target) {
+    if (!@symlink($base . $target, $base . $link)) {
+        failFixture($base, $link);
+    }
+}
 
 $cases = array(
     array('/site/smartcars', '/site', '/smartcars'),
@@ -37,10 +66,6 @@ foreach ($cases as $case) {
     }
 }
 
-unlink($base . '/site-link');
-unlink($base . '/site/linked-out');
-foreach (array('/site/tools/smartcars', '/site/tools', '/site/smartcars', '/site', '/site2/smartcars', '/site2', '/elsewhere/smartcars', '/elsewhere', '') as $folder) {
-    rmdir($base . $folder);
-}
+removeFixtures($base);
 
 echo json_encode(array('cases' => count($cases), 'failures' => $failures));

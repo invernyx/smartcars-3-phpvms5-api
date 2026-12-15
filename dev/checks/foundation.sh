@@ -109,9 +109,10 @@ if [ -n "$(find /module-root -maxdepth 1 -name 'smartcars-config.php.*')" ]; the
     fail "a temporary copy was left: $(find /module-root -maxdepth 1 -name 'smartcars-config.php.*')"
 fi
 
-check "A first module request creates the token, nonce, registration, housekeeping and auto-update tables at the current schema"
-request GET /
-expect_status 200
+check "A first module request on a site with no module tables creates every table at the current schema"
+drop_module_tables
+request GET pilot/statistics
+expect_status 401
 expect_tables_at_current_schema
 
 check "A module request moves a version 5 install to version 9 and keeps its data"

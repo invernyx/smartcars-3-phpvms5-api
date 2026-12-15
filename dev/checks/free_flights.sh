@@ -333,9 +333,14 @@ check "flights/complete of a free flight removes its temporary schedule when the
 set_module_config "'freeFlights' => true"
 session=$(login 1 password)
 uuid=$(free_flight_id '{"flightNumber":"VMS953","departure":"KJFK","arrival":"KBOS"}' "$session")
+schedule_auto_increment() {
+    sql "SELECT AUTO_INCREMENT FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'phpvms_schedules'"
+}
+auto_increment_before=$(schedule_auto_increment)
 sql "RENAME TABLE phpvms_bids TO phpvms_bids_off"
 request POST flights/complete "$(free_complete_body "$uuid")" "$session"
 sql "RENAME TABLE phpvms_bids_off TO phpvms_bids"
+[ "$(schedule_auto_increment)" -gt "$auto_increment_before" ] || fail "no temporary schedule was inserted before the filing failed"
 [ "$(sql "SELECT COUNT(*) FROM phpvms_pireps WHERE flightnum = '953'")" = 0 ] || fail "a PIREP was filed"
 [ "$(temporary_schedules)" = 0 ] || fail "a temporary schedule is left"
 [ "$(sql "SELECT state FROM smartCARS3_Flights WHERE uuid = '$uuid'")" = open ] || fail "the flight row is no longer open"

@@ -17,3 +17,12 @@ request GET pireps/search "" "$session"
 expect_status 200
 expect_json 'type' array
 expect_json 'length' 1
+
+check "GET pireps/search and pireps/details answer none of another pilot's PIREPs"
+session7=$(login 7 password)
+request GET pireps/search "" "$session7"
+expect_status 200
+expect_json 'length' 0
+request GET 'pireps/details?id=1' "" "$session7"
+expect_status 404
+expect_json .message 'A PIREP with this ID was not found'

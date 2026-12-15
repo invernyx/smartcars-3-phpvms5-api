@@ -209,7 +209,35 @@ sql() {
     "${MYSQL[@]}" -N -B -e "$1"
 }
 
+drop_module_tables() {
+    local tables
+    tables=$(sql "SELECT GROUP_CONCAT(TABLE_NAME) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME LIKE 'smartCARS3\\_%'")
+    if [ -n "$tables" ] && [ "$tables" != NULL ]; then
+        sql "DROP TABLE $tables"
+    fi
+}
+
+table_exists() {
+    [ "$(sql "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = '$1'")" = 1 ]
+}
+
+# A run interrupted while a check had a table renamed away leaves it under its scratch name.
+restore_renamed_tables() {
+    local pair table scratch
+    for pair in phpvms_bids:phpvms_bids_off smartCARS3_Flights:smartCARS3_FlightsAway smartCARS3_Sessions:smartCARS3_SessionsAway smartCARS3_SignedNonces:smartCARS3_SignedNoncesAway smartCARS3_Tokens:smartCARS3_TokensAway; do
+        table=${pair%%:*}
+        scratch=${pair#*:}
+        table_exists "$scratch" || continue
+        if table_exists "$table"; then
+            sql "DROP TABLE $scratch"
+        else
+            sql "RENAME TABLE $scratch TO $table"
+        fi
+    done
+}
+
 reset_fixtures() {
+    restore_renamed_tables
     if ! "${MYSQL[@]}" < /seed.sql; then
         echo "reset_fixtures: loading seed.sql failed" >&2
         exit 2

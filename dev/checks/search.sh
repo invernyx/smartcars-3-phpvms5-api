@@ -108,6 +108,10 @@ request GET 'flights/search?departureAirport=KDCA&minimumFlightTime=1.03' "" "$p
 expect_ids 7,21
 request GET 'flights/search?departureAirport=KDCA&minimumFlightTime=1.04' "" "$pilot1"
 expect_ids 7
+request POST flights/search/arrivals '{"departureAirports":["KDCA"],"maximumFlightTime":1.02}' "$pilot1"
+expect_ids 20
+request POST flights/search/arrivals '{"departureAirports":["KDCA"],"minimumFlightTime":1.03}' "$pilot1"
+expect_ids 7,21
 sql 'DELETE FROM phpvms_schedules WHERE id IN (20, 21)'
 
 check "the aircraft filter matches schedules flown by the same aircraft name"

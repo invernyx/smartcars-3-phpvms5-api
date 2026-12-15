@@ -2,14 +2,6 @@ base64url() {
     printf '%s' "$1" | base64 | tr -d '=\n' | tr '+/' '-_'
 }
 
-drop_module_tables() {
-    local tables
-    tables=$(sql "SELECT GROUP_CONCAT(TABLE_NAME) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME LIKE 'smartCARS3\\_%'")
-    if [ -n "$tables" ] && [ "$tables" != NULL ]; then
-        sql "DROP TABLE $tables"
-    fi
-}
-
 restore_pilot_1() {
     local row salt state
     row=$(grep -E "^ *\(1, 'Active'" /seed.sql)
@@ -248,12 +240,21 @@ expect_status 404
 expect_json .message 'The handler provided could not be found'
 
 check "an unknown route answers 404 before phpVMS connects to the database"
-connections_before=$(sql "SHOW GLOBAL STATUS LIKE 'Connections'" | awk '{print $2}')
-request GET nope/nothing
-connections_after=$(sql "SHOW GLOBAL STATUS LIKE 'Connections'" | awk '{print $2}')
+count_unknown_route_connections() {
+    local before after
+    before=$(sql "SHOW GLOBAL STATUS LIKE 'Connections'" | awk '{print $2}')
+    request GET nope/nothing
+    after=$(sql "SHOW GLOBAL STATUS LIKE 'Connections'" | awk '{print $2}')
+    connections_opened=$((after - before - 1))
+}
+# The counter is server-wide, so another client connecting at the same moment adds one: one retry.
+count_unknown_route_connections
+if [ "$connections_opened" != 0 ]; then
+    count_unknown_route_connections
+fi
 expect_status 404
 expect_json .message 'The handler provided could not be found'
-[ "$connections_after" = "$((connections_before + 1))" ] || fail "the request opened $((connections_after - connections_before - 1)) database connections"
+[ "$connections_opened" = 0 ] || fail "the request opened $connections_opened database connections"
 request OPTIONS nope/nothing
 expect_status 200
 expect_empty_body
