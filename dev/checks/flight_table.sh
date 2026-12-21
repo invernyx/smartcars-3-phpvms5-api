@@ -30,7 +30,7 @@ sql 'ALTER TABLE smartCARS3_OngoingFlights DROP COLUMN uuid'
 sql 'UPDATE smartCARS3_Schema SET version = 4'
 request GET data/news "" "$session"
 expect_status 200
-[ "$(sql 'SELECT MAX(version) FROM smartCARS3_Schema')" = 11 ] || fail "smartCARS3_Schema does not hold 11"
+[ "$(sql 'SELECT MAX(version) FROM smartCARS3_Schema')" = 12 ] || fail "smartCARS3_Schema does not hold 12"
 [ "$(module_columns smartCARS3_Flights)" = uuid,pilotID,bidID,kind,code,flightnum,depicao,arricao,aircraftID,route,cruise,diversion,state,pirepID,createdAt,updatedAt,filingAfterPirepID,filingRouteID,filingBeforePirepID,filingCode,filingFlightnum,filingDepicao,filingArricao,filingPlannedArrival,filingBids ] || fail "smartCARS3_Flights columns: $(module_columns smartCARS3_Flights)"
 [ "$(module_columns smartCARS3_FlightAnalyses)" = pirepID,pilotID,formatVersion,touchdownRateFpm,landingGrade,flightScore,landingAnalysis,flightScoreData,approachTrail,takeoffAnalysis,takeoffTrail,debrief,signedLandingAnalysis,signedTakeoffAnalysis,landingVerified,takeoffVerified,updatedAt ] || fail "smartCARS3_FlightAnalyses columns: $(module_columns smartCARS3_FlightAnalyses)"
 [ "$(module_columns smartCARS3_PirepData)" = pirepID,pilotID,score,cruiseLevel,blockFuel,zfw,blockOffTime,blockOnTime,blockTime,passengers,cargo,network,simVersion,filedAt,trackingID,plannedArrival ] || fail "smartCARS3_PirepData columns: $(module_columns smartCARS3_PirepData)"
@@ -45,7 +45,7 @@ sql "INSERT INTO smartCARS3_FlightData (pilotID, pirepID, locations, log) VALUES
 sql 'UPDATE smartCARS3_Schema SET version = 7'
 request GET data/news "" "$session"
 expect_status 200
-[ "$(sql 'SELECT MAX(version) FROM smartCARS3_Schema')" = 11 ] || fail "smartCARS3_Schema does not hold 11"
+[ "$(sql 'SELECT MAX(version) FROM smartCARS3_Schema')" = 12 ] || fail "smartCARS3_Schema does not hold 12"
 [ "$(sql "SELECT GROUP_CONCAT(DATA_TYPE ORDER BY COLUMN_NAME) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'smartCARS3_FlightData' AND COLUMN_NAME IN ('locations', 'log')")" = mediumblob,mediumblob ] || fail "the flight data columns are not MEDIUMBLOB"
 [ "$(sql "SELECT CONCAT(locations, ' ', log) FROM smartCARS3_FlightData WHERE pilotID = 1 AND pirepID = 1")" = "kept locations kept log" ] || fail "the stored flight data changed"
 sql "DELETE FROM smartCARS3_FlightData WHERE pilotID = 1 AND pirepID = 1"
@@ -57,7 +57,7 @@ sql "INSERT INTO smartCARS3_Flights (uuid, pilotID, bidID, kind, state, createdA
 sql 'UPDATE smartCARS3_Schema SET version = 9'
 request GET data/news "" "$session"
 expect_status 200
-[ "$(sql 'SELECT MAX(version) FROM smartCARS3_Schema')" = 11 ] || fail "smartCARS3_Schema does not hold 11"
+[ "$(sql 'SELECT MAX(version) FROM smartCARS3_Schema')" = 12 ] || fail "smartCARS3_Schema does not hold 12"
 [ "$(sql "SELECT GROUP_CONCAT(CONCAT(COLUMN_NAME, ':', DATA_TYPE, ':', IS_NULLABLE) ORDER BY ORDINAL_POSITION) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'smartCARS3_Flights' AND COLUMN_NAME LIKE 'filing%'")" = filingAfterPirepID:int:YES,filingRouteID:int:YES,filingBeforePirepID:int:YES,filingCode:varchar:YES,filingFlightnum:varchar:YES,filingDepicao:varchar:YES,filingArricao:varchar:YES,filingPlannedArrival:varchar:YES,filingBids:text:YES ] || fail "smartCARS3_Flights has no nullable unconfirmed filing columns"
 [ "$(sql "SELECT CHARACTER_MAXIMUM_LENGTH FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'smartCARS3_Flights' AND COLUMN_NAME = 'state'")" = 16 ] || fail "smartCARS3_Flights.state cannot hold unconfirmed"
 [ "$(sql "SELECT CONCAT(bidID, ':', state) FROM smartCARS3_Flights WHERE uuid = 'keptschema9'")" = 41:open ] || fail "the flight row changed"
@@ -70,10 +70,37 @@ sql "INSERT INTO smartCARS3_Flights (uuid, pilotID, bidID, kind, state, filingAf
 sql 'UPDATE smartCARS3_Schema SET version = 10'
 request GET data/news "" "$session"
 expect_status 200
-[ "$(sql 'SELECT MAX(version) FROM smartCARS3_Schema')" = 11 ] || fail "smartCARS3_Schema does not hold 11"
+[ "$(sql 'SELECT MAX(version) FROM smartCARS3_Schema')" = 12 ] || fail "smartCARS3_Schema does not hold 12"
 [ "$(module_columns smartCARS3_Flights)" = uuid,pilotID,bidID,kind,code,flightnum,depicao,arricao,aircraftID,route,cruise,diversion,state,pirepID,createdAt,updatedAt,filingAfterPirepID,filingRouteID,filingBeforePirepID,filingCode,filingFlightnum,filingDepicao,filingArricao,filingPlannedArrival,filingBids ] || fail "smartCARS3_Flights columns: $(module_columns smartCARS3_Flights)"
 [ "$(sql "SELECT CONCAT(bidID, ':', state, ':', filingAfterPirepID, ':', filingRouteID) FROM smartCARS3_Flights WHERE uuid = 'keptschema10'")" = 42:unconfirmed:1:2 ] || fail "the flight row changed"
 sql "DELETE FROM smartCARS3_Flights WHERE uuid = 'keptschema10'"
+
+check "A module request gives a version 11 install's positions a key of their own and keeps its rows"
+session=$(login 1 password)
+sql 'DROP TABLE smartCARS3_OngoingFlights'
+sql 'CREATE TABLE smartCARS3_OngoingFlights (timestamp TIMESTAMP DEFAULT NOW() NOT NULL, pilotID INT(11) NOT NULL, bidID INT(11) NOT NULL, heading FLOAT NOT NULL, latitude FLOAT NOT NULL, longitude FLOAT NOT NULL, uuid VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL, PRIMARY KEY (timestamp, pilotID, bidID), INDEX ongoingFlightUuid (uuid))'
+sql "INSERT INTO smartCARS3_OngoingFlights (timestamp, pilotID, bidID, heading, latitude, longitude, uuid) VALUES ('2026-01-01 10:00:00', 1, 43, 90, 41.5, -72, 'keptschema11'), ('2026-01-01 10:00:01', 1, 43, 91, 41.6, -72.1, NULL)"
+sql 'UPDATE smartCARS3_Schema SET version = 11'
+request GET data/news "" "$session"
+expect_status 200
+[ "$(sql 'SELECT MAX(version) FROM smartCARS3_Schema')" = 12 ] || fail "smartCARS3_Schema does not hold 12"
+[ "$(sql "SELECT GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'smartCARS3_OngoingFlights' AND INDEX_NAME = 'PRIMARY'")" = id ] || fail "smartCARS3_OngoingFlights is not keyed by id"
+[ "$(sql "SELECT EXTRA FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'smartCARS3_OngoingFlights' AND COLUMN_NAME = 'id'")" = auto_increment ] || fail "smartCARS3_OngoingFlights.id is not auto_increment"
+[ "$(sql "SELECT GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'smartCARS3_OngoingFlights' AND INDEX_NAME = 'ongoingFlightBid'")" = pilotID,bidID ] || fail "smartCARS3_OngoingFlights has no (pilotID, bidID) index"
+[ "$(sql "SELECT GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'smartCARS3_OngoingFlights' AND INDEX_NAME = 'ongoingFlightTime'")" = timestamp ] || fail "smartCARS3_OngoingFlights has no timestamp index, which the clean-up of stale positions reads"
+[ "$(sql "SELECT GROUP_CONCAT(CONCAT(timestamp, ':', bidID, ':', heading, ':', IFNULL(uuid, 'null')) ORDER BY timestamp) FROM smartCARS3_OngoingFlights WHERE pilotID = 1")" = "2026-01-01 10:00:00:43:90:keptschema11,2026-01-01 10:00:01:43:91:null" ] || fail "the positions changed: $(sql "SELECT GROUP_CONCAT(CONCAT(timestamp, ':', bidID, ':', heading, ':', IFNULL(uuid, 'null'))) FROM smartCARS3_OngoingFlights")"
+request GET data/news "" "$session"
+expect_status 200
+[ "$(sql 'SELECT COUNT(*) FROM smartCARS3_OngoingFlights WHERE pilotID = 1')" = 2 ] || fail "a second request changed the positions"
+sql 'DELETE FROM smartCARS3_OngoingFlights WHERE pilotID = 1'
+
+check "A first module request creates the positions keyed by id"
+sql 'DROP TABLE smartCARS3_OngoingFlights'
+sql 'UPDATE smartCARS3_Schema SET version = 11'
+request GET data/news "" "$session"
+expect_status 200
+[ "$(sql "SELECT GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'smartCARS3_OngoingFlights' AND INDEX_NAME = 'PRIMARY'")" = id ] || fail "smartCARS3_OngoingFlights is not keyed by id"
+[ "$(sql "SELECT GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'smartCARS3_OngoingFlights' AND INDEX_NAME = 'ongoingFlightBid'")" = pilotID,bidID ] || fail "smartCARS3_OngoingFlights has no (pilotID, bidID) index"
 
 SCHEMA_LOCK_SQL="CONCAT('smartcars_', LEFT(MD5(DATABASE()), 8), '_schema')"
 
@@ -123,7 +150,7 @@ waiter_status=$(mktemp)
 curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $session" "$MODULE_URL/data/news" > "$waiter_status" &
 waiter=$!
 wait_for_sql "SELECT COUNT(*) >= 1 FROM information_schema.PROCESSLIST WHERE INFO LIKE 'SELECT GET_LOCK%' AND STATE = 'User lock'" "the request never waited on the schema lock" 25
-sql 'UPDATE smartCARS3_Schema SET version = 11'
+sql 'UPDATE smartCARS3_Schema SET version = 12'
 release_schema_lock
 wait "$waiter"
 [ "$(cat "$waiter_status")" = 200 ] || fail "the waiting request answered $(cat "$waiter_status")"

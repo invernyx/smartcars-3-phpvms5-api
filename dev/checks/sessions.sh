@@ -33,7 +33,7 @@ session_lookup_index() {
     sql "SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'smartCARS3_Sessions' AND INDEX_NAME = 'sessionLookup' AND COLUMN_NAME = 'sessionID' AND SEQ_IN_INDEX = 1"
 }
 
-check "every module table exists after the first request, at schema version 11"
+check "every module table exists after the first request, at schema version 12"
 if [ "$(sql "SELECT CHARACTER_MAXIMUM_LENGTH FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'smartCARS3_Sessions' AND COLUMN_NAME = 'sessionID'")" != 191 ]; then
     fail "a new smartCARS3_Sessions.sessionID is not varchar(191)"
 fi
@@ -42,8 +42,8 @@ for table in Schema Sessions OngoingFlights FlightData BidAircraft LoginAttempts
         fail "smartCARS3_$table does not exist"
     fi
 done
-if [ "$(sql 'SELECT version FROM smartCARS3_Schema' 2>/dev/null)" != 11 ]; then
-    fail "smartCARS3_Schema does not hold version 11"
+if [ "$(sql 'SELECT version FROM smartCARS3_Schema' 2>/dev/null)" != 12 ]; then
+    fail "smartCARS3_Schema does not hold version 12"
 fi
 if [ "$(session_lookup_index)" != 1 ]; then
     fail "a new smartCARS3_Sessions has no sessionLookup index on sessionID"

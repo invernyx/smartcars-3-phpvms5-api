@@ -237,6 +237,22 @@ acars=$(sql "SELECT CONCAT(flightnum, ' ', depicao, ' ', arricao, ' ', phasedeta
 [ "$acars" = "VMS950 KJFK KBOS Cruise" ] || fail "unexpected ACARS row: $acars"
 [ "$(sql "SELECT COUNT(*) FROM smartCARS3_OngoingFlights WHERE pilotID = 1 AND uuid = '$uuid'")" = 1 ] || fail "the position is not stored with the uuid"
 
+check "two positions in the same second are both kept"
+same_second_uuid=$(free_flight_id '{"flightNumber":"VMS951","departure":"KJFK","arrival":"KBOS"}' "$session")
+# A position of the pilot's free flights in each of the next 30 seconds, so the updates below land in a second that
+# already holds one, whatever the clock does between requests.
+taken_seconds=$(for second in $(seq 0 29); do printf "(NOW() + INTERVAL %d SECOND, 1, 0, '%s', 45, 40.0, -72.0)," "$second" "$same_second_uuid"; done)
+sql "INSERT IGNORE INTO smartCARS3_OngoingFlights (timestamp, pilotID, bidID, uuid, heading, latitude, longitude) VALUES ${taken_seconds%,}"
+request POST flights/update "$(free_update_body "$same_second_uuid" | jq -c '.latitude = 41.6')" "$session"
+expect_status 200
+request POST flights/update "$(free_update_body "$uuid" | jq -c '.latitude = 41.7')" "$session"
+expect_status 200
+[ "$(sql "SELECT COUNT(*) FROM smartCARS3_OngoingFlights WHERE pilotID = 1 AND uuid = '$same_second_uuid' AND ROUND(latitude, 1) = 41.6")" = 1 ] || fail "the flight's position was not kept beside its own in that second"
+[ "$(sql "SELECT COUNT(*) FROM smartCARS3_OngoingFlights WHERE pilotID = 1 AND uuid = '$uuid' AND ROUND(latitude, 1) = 41.7")" = 1 ] || fail "the other free flight's position in that second was not kept"
+sql "DELETE FROM smartCARS3_OngoingFlights WHERE pilotID = 1 AND (uuid = '$same_second_uuid' OR ROUND(latitude, 1) = 41.7)"
+request POST flights/cancel "$(jq -nc --arg uuid "$same_second_uuid" '{uuid: $uuid}')" "$session"
+expect_status 200
+
 check "flights/complete files a free flight under an enabled airline's code, at the arrival sent, as a charter of type H priced from the charter prices"
 set_module_config "'freeFlights' => true, 'charter' => array('pricePerPassenger' => 25)"
 session=$(login 1 password)
@@ -454,8 +470,6 @@ set_module_config "'freeFlights' => true"
 session=$(login 1 password)
 bid=$(sql "INSERT INTO phpvms_bids (pilotid, routeid, dateadded) VALUES (1, 8, NOW()); SELECT LAST_INSERT_ID();")
 uuid=$(free_flight_id '{"flightNumber":"VMS800","departure":"KPHL","arrival":"KBOS"}' "$session")
-# Positions are keyed by second, pilot and bid, and every free flight has bid 0: an earlier check's position in the same second would collide.
-sql "DELETE FROM smartCARS3_OngoingFlights WHERE pilotID = 1"
 request POST flights/update "$(free_update_body "$uuid")" "$session"
 pirep_data_before=$(sql "SELECT COUNT(*) FROM smartCARS3_PirepData")
 fail_pirep_inserts

@@ -5,6 +5,8 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     exit;
 }
 assertData($_POST, array('remainingLoad' => 'int', 'flightTime' => 'double', 'landingRate' => 'int', 'fuelUsed' => 'float', 'route' => 'array', 'flightLog' => 'string', 'flightData' => 'string'));
+if ($_POST['flightTime'] < 0)
+    refuse(400, 'The flight time cannot be negative', 'invalid_request');
 
 require_once(__DIR__ . '/../assets/charter.php');
 require_once(__DIR__ . '/../assets/config.php');
@@ -307,17 +309,26 @@ function completeBookedFlight(Database $database, array $pilot, $pilotID, array 
         runModuleStatement($database, 'UPDATE ' . dbPrefix . 'schedules SET bidid=0 WHERE id=? AND bidid=?', array($routeId, $bidID));
         restoreRemovedBids($database, $otherBids, $filing['code'], $filing['flightnum'], $pirepID);
 
-        $locationData = fetchAfterFiling($database, 'SELECT heading, latitude, longitude FROM smartCARS3_OngoingFlights WHERE pilotID=? AND bidID=? ORDER BY timestamp DESC', array($pilotID, $bidID));
+        // A flight named by its uuid owns its positions; a bid id can be handed out again and still hold another
+        // flight's kept ones. smartCARS 3 sends no uuid, so its positions stay found by bid.
+        $positionsUuid = $flight['isUuidSent'] && $namedRow !== null ? $namedRow['uuid'] : null;
+        $locationData = $positionsUuid === null
+            ? fetchAfterFiling($database, 'SELECT heading, latitude, longitude FROM smartCARS3_OngoingFlights WHERE pilotID=? AND bidID=? ORDER BY timestamp DESC, id DESC', array($pilotID, $bidID))
+            : fetchAfterFiling($database, 'SELECT heading, latitude, longitude FROM smartCARS3_OngoingFlights WHERE pilotID=? AND uuid=? ORDER BY timestamp DESC, id DESC', array($pilotID, $positionsUuid));
         if ($locationData === null && $isNewPirep)
-            error_log('smartCARS: the locations of bid ' . $bidID . ' could not be read, its positions are kept');
+            error_log('smartCARS: the locations of ' . ($positionsUuid === null ? 'bid ' . $bidID : 'flight ' . $positionsUuid) . ' could not be read, its positions are kept');
 
         runModuleStatement($database, 'DELETE FROM smartCARS3_BidAircraft WHERE bidid=?', array($bidID));
 
         if ($route !== null && $route['notes'] === CHARTER_FLIGHT_NOTES)
             runModuleStatement($database, 'DELETE FROM ' . dbPrefix . 'schedules WHERE id=?', array($routeId));
 
-        if (arePositionsStored($database, $pilotID, $pirepID, $isNewPirep, $locationData, $flightData))
-            runModuleStatement($database, 'DELETE FROM smartCARS3_OngoingFlights WHERE pilotID=? AND bidID=?', array($pilotID, $bidID));
+        if (arePositionsStored($database, $pilotID, $pirepID, $isNewPirep, $locationData, $flightData)) {
+            if ($positionsUuid === null)
+                runModuleStatement($database, 'DELETE FROM smartCARS3_OngoingFlights WHERE pilotID=? AND bidID=?', array($pilotID, $bidID));
+            else
+                runModuleStatement($database, 'DELETE FROM smartCARS3_OngoingFlights WHERE pilotID=? AND uuid=?', array($pilotID, $positionsUuid));
+        }
         return $pirepID;
     });
 }
@@ -503,7 +514,7 @@ function completeFreeFlight(Database $database, array $pilot, $pilotID, array $f
         }
         restoreRemovedBids($database, $otherBids, $filing['code'], $filing['flightnum'], $pirepID);
 
-        $locationData = fetchAfterFiling($database, 'SELECT heading, latitude, longitude FROM smartCARS3_OngoingFlights WHERE pilotID=? AND uuid=? ORDER BY timestamp DESC', array($pilotID, $row['uuid']));
+        $locationData = fetchAfterFiling($database, 'SELECT heading, latitude, longitude FROM smartCARS3_OngoingFlights WHERE pilotID=? AND uuid=? ORDER BY timestamp DESC, id DESC', array($pilotID, $row['uuid']));
         if ($locationData === null && $isNewPirep)
             error_log('smartCARS: the locations of flight ' . $row['uuid'] . ' could not be read, its positions are kept');
         if (arePositionsStored($database, $pilotID, $pirepID, $isNewPirep, $locationData, $flightData))

@@ -761,6 +761,21 @@ check "an old version folder without its module.php or its capabilities.php is n
 expect_not_routed_to_old 'rm "$MODULE_ROOT/$CURRENT/handlers/phpvms5/assets/module.php"'
 expect_not_routed_to_old 'rm "$MODULE_ROOT/$CURRENT/handlers/phpvms5/assets/capabilities.php"'
 
+check "the recovery does not roll back into a folder that cannot run"
+restore_module
+reset_auto_update
+cut_off_after_switch 'interrupted before the health check ended'
+rm "$MODULE_ROOT/$CURRENT/handlers/phpvms5/assets/capabilities.php"
+set_module_config "'autoUpdate' => true, 'scriptUrl' => 'http://unreachable.invalid/smartcars/api/phpvms5/'"
+run_update "v$NEXT"
+set_module_config "'autoUpdate' => true"
+expect_log "the backup in the folder $CURRENT is not used, that version cannot run"
+expect_result "$NEXT" 'skipped: already installed'
+[ "$(rolled_back)" = '-|-' ] || fail "the release is still remembered as rolled back: $(rolled_back)"
+expect_no_leftovers "$NEXT"
+expect_served "$NEXT"
+grep -qF "\$defaultVersion = '$NEXT';" "$MODULE_ROOT/api.php" || fail "the old api.php was put back"
+
 check "with a second, unservable version folder holding a backup, the routed old version still recovers from its own backup"
 restore_module
 reset_auto_update

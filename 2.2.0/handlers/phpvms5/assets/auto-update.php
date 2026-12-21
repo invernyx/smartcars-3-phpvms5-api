@@ -864,11 +864,23 @@ function autoUpdatePreviousBackup($root, $installed)
 {
     foreach (autoUpdateFolderNames($root, AUTO_UPDATE_VERSION_FOLDER_PATTERN) as $name) {
         $backup = $name === $installed ? null : autoUpdateBackupIn($root, $name);
-        if ($backup !== null) {
-            return $backup;
+        if ($backup === null) {
+            continue;
         }
+        if (!autoUpdateIsVersionFolderServable($root, $name)) {
+            error_log('smartCARS: auto-update: the backup in the folder ' . $name . ' is not used, that version cannot run');
+            continue;
+        }
+        return $backup;
     }
     return null;
+}
+
+// api.php's isVersionFolderServable, which this file cannot call: it also loads without api.php.
+function autoUpdateIsVersionFolderServable($root, $version)
+{
+    $folder = $root . '/' . $version . '/handlers/' . AUTO_UPDATE_HANDLER;
+    return file_exists($folder . '/environment.php') && file_exists($folder . '/assets/module.php') && file_exists($folder . '/assets/capabilities.php');
 }
 
 function autoUpdateBackupIn($root, $version)

@@ -2135,7 +2135,7 @@
                         }
                     },
                     "400": {
-                        "description": "400 - Invalid request data, or neither uuid nor bidID (`invalid_request`)",
+                        "description": "400 - Invalid request data, a negative flightTime, or neither uuid nor bidID (`invalid_request`)",
                         "content": {
                             "application/json": {
                                 "schema": {

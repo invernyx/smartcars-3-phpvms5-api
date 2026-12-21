@@ -157,6 +157,15 @@ if [ "$(pirep_count 1 200)" != 0 ]; then
     fail "a refused complete filed a PIREP"
 fi
 
+check "a negative flight time is refused"
+request POST flights/complete "$(complete_body "$bid2" "" "" -1)" "$session"
+expect_status 400
+expect_json .code invalid_request
+expect_json .message 'The flight time cannot be negative'
+if [ "$(pirep_count 1 200)" != 0 ]; then
+    fail "a refused complete filed a PIREP"
+fi
+
 check "flights/cancel for an ongoing flight clears its positions"
 request POST flights/update "$(update_body "$bid2")" "$session"
 request POST flights/cancel "{\"bidID\": $bid2}" "$session"
@@ -391,6 +400,44 @@ if [ "$(sql "SELECT COUNT(*) FROM smartCARS3_OngoingFlights WHERE pilotID = 1 AN
 fi
 clear_module_config
 
+check "a later flight on a reused bid does not take kept positions"
+sql "UPDATE phpvms_pireps SET submitdate = submitdate - INTERVAL 1 DAY"
+reused_bid=$(book 1 2)
+request POST flights/start "{\"bidID\": $reused_bid}" "$session"
+reused_first_uuid=$(printf '%s' "$BODY" | jq -r .trackingID)
+request POST flights/update "$(update_body "$reused_bid" | jq -c --arg uuid "$reused_first_uuid" '. + {uuid: $uuid, latitude: 40.1}')" "$session"
+sql "CREATE TRIGGER smartcars_check_refuse_flight_data BEFORE INSERT ON smartCARS3_FlightData FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'refused by the check'"
+request POST flights/complete "$(complete_body "$reused_bid" | jq -c --arg uuid "$reused_first_uuid" '. + {uuid: $uuid}')" "$session"
+sql "DROP TRIGGER smartcars_check_refuse_flight_data"
+expect_status 200
+[ "$(sql "SELECT COUNT(*) FROM smartCARS3_OngoingFlights WHERE pilotID = 1 AND uuid = '$reused_first_uuid'")" = 1 ] || fail "the first flight's positions were not kept, the check cannot run"
+sql "UPDATE phpvms_pireps SET submitdate = submitdate - INTERVAL 1 DAY"
+sql "INSERT INTO phpvms_bids (bidid, pilotid, routeid, dateadded) VALUES ($reused_bid, 1, 2, NOW())"
+request POST flights/start "{\"bidID\": $reused_bid}" "$session"
+reused_second_uuid=$(printf '%s' "$BODY" | jq -r .trackingID)
+request POST flights/update "$(update_body "$reused_bid" | jq -c --arg uuid "$reused_second_uuid" '. + {uuid: $uuid, latitude: 42.2}')" "$session"
+request POST flights/complete "$(complete_body "$reused_bid" | jq -c --arg uuid "$reused_second_uuid" '. + {uuid: $uuid}')" "$session"
+expect_status 200
+reused_pirep=$(printf '%s' "$BODY" | jq -r .pirepID)
+request GET "pireps/details?id=$reused_pirep" "" "$session"
+expect_status 200
+expect_json '[.locationData[].latitude] | map(tostring) | join(",")' 42.2
+[ "$(sql "SELECT COUNT(*) FROM smartCARS3_OngoingFlights WHERE pilotID = 1 AND uuid = '$reused_first_uuid'")" = 1 ] || fail "the first flight's kept positions were removed"
+[ "$(sql "SELECT COUNT(*) FROM smartCARS3_OngoingFlights WHERE pilotID = 1 AND uuid = '$reused_second_uuid'")" = 0 ] || fail "the second flight's positions were not removed"
+sql "DELETE FROM smartCARS3_OngoingFlights WHERE pilotID = 1 AND bidID = $reused_bid"
+
+check "a filing by bidID alone reads and removes the booking's positions, as smartCARS 3 sends it"
+sql "UPDATE phpvms_pireps SET submitdate = submitdate - INTERVAL 1 DAY"
+bid_only_positions=$(book 1 2)
+request POST flights/start "{\"bidID\": $bid_only_positions}" "$session"
+bid_only_uuid=$(printf '%s' "$BODY" | jq -r .trackingID)
+request POST flights/update "$(update_body "$bid_only_positions" | jq -c --arg uuid "$bid_only_uuid" '. + {uuid: $uuid}')" "$session"
+request POST flights/complete "$(complete_body "$bid_only_positions")" "$session"
+expect_status 200
+request GET "pireps/details?id=$(printf '%s' "$BODY" | jq -r .pirepID)" "" "$session"
+expect_json '.locationData | length' 1
+[ "$(sql "SELECT COUNT(*) FROM smartCARS3_OngoingFlights WHERE pilotID = 1 AND bidID = $bid_only_positions")" = 0 ] || fail "the booking's positions were not removed"
+
 check "keeps the positions when they cannot be read, and still stores the flight log"
 sql "UPDATE phpvms_pireps SET submitdate = submitdate - INTERVAL 1 DAY"
 unread_bid=$(book 1 2)
@@ -412,8 +459,6 @@ fi
 check "keeps a free flight's positions when they cannot be read, and still stores the flight log"
 set_module_config "'freeFlights' => true"
 free_session=$(login 1 password)
-# A free flight's positions are keyed (timestamp, pilot, bid 0): the row the check above kept would take this second's.
-sql "DELETE FROM smartCARS3_OngoingFlights WHERE pilotID = 1 AND bidID = 0"
 request POST flights/free/start '{"flightNumber":"VMS961","departure":"KJFK","arrival":"KBOS"}' "$free_session"
 free_uuid=$(printf '%s' "$BODY" | jq -r .trackingID)
 request POST flights/update "$(jq -nc --arg uuid "$free_uuid" '{uuid: $uuid, timeRemaining: 0.5, latitude: 41.5, longitude: -72.0, heading: 45, altitude: 12000, groundSpeed: 300, distanceRemaining: 90, route: ["DCT"], phase: "cruise", network: "offline"}')" "$free_session"

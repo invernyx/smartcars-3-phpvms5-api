@@ -7,7 +7,7 @@ require_once __DIR__ . '/locks.php';
 // ---------------------------------------------------------------------------
 
 // 11: an early 2.2.0 build stopped at 10 without the later filing columns, which the step adds if missing.
-define('MODULE_SCHEMA_VERSION', 11);
+define('MODULE_SCHEMA_VERSION', 12);
 define('SCHEMA_LOCK_WAIT_SECONDS', 3);
 
 function runModuleStatement(Database $database, $statement, $parameters = array())
@@ -55,6 +55,18 @@ function addModuleIndex(Database $database, $table, $index, $columns)
     return moduleIndexExists($database, $table, $index);
 }
 
+// Before 12 the key was (timestamp, pilotID, bidID): a second position of a pilot's booking in the same second,
+// or of any of the pilot's free flights (all bid 0), was refused.
+function keyOngoingFlightsById(Database $database)
+{
+    if (moduleColumnExists($database, 'smartCARS3_OngoingFlights', 'id'))
+        return true;
+    $dropKey = moduleIndexExists($database, 'smartCARS3_OngoingFlights', 'PRIMARY') ? 'DROP PRIMARY KEY, ' : '';
+    if (runModuleStatement($database, 'ALTER TABLE smartCARS3_OngoingFlights ' . $dropKey . 'ADD COLUMN id INT NOT NULL AUTO_INCREMENT PRIMARY KEY FIRST'))
+        return true;
+    return moduleColumnExists($database, 'smartCARS3_OngoingFlights', 'id');
+}
+
 function moduleSchemaVersion(Database $database)
 {
     $schema = $database->fetch('SELECT MAX(version) AS version FROM smartCARS3_Schema');
@@ -69,7 +81,7 @@ function migrateModuleSchema(Database $database)
     $tables = array(
         'smartCARS3_Schema' => 'version INT NOT NULL',
         'smartCARS3_Sessions' => 'pilotID int(11) NOT NULL, sessionID varchar(191) NOT NULL, expiry int(11) NOT NULL, isHashed TINYINT NOT NULL DEFAULT 0, saltFingerprint CHAR(64) NULL, PRIMARY KEY(pilotID, sessionID)',
-        'smartCARS3_OngoingFlights' => 'timestamp TIMESTAMP DEFAULT NOW() NOT NULL, pilotID INT(11) NOT NULL, bidID INT(11) NOT NULL, heading FLOAT NOT NULL, latitude FLOAT NOT NULL, longitude FLOAT NOT NULL, PRIMARY KEY (timestamp, pilotID, bidID)',
+        'smartCARS3_OngoingFlights' => 'id INT NOT NULL AUTO_INCREMENT PRIMARY KEY, timestamp TIMESTAMP DEFAULT NOW() NOT NULL, pilotID INT(11) NOT NULL, bidID INT(11) NOT NULL, heading FLOAT NOT NULL, latitude FLOAT NOT NULL, longitude FLOAT NOT NULL',
         'smartCARS3_FlightData' => 'pilotID int(11) NOT NULL, pirepID int(11) NOT NULL, locations MEDIUMBLOB NOT NULL, log MEDIUMBLOB NOT NULL, PRIMARY KEY (pilotID, pirepID)',
         'smartCARS3_BidAircraft' => 'bidID int(11) NOT NULL, aircraftID int(11) NOT NULL, PRIMARY KEY(bidID)',
         'smartCARS3_LoginAttempts' => 'pilotID INT PRIMARY KEY, windowStart INT NOT NULL, failures INT NOT NULL',
@@ -113,10 +125,16 @@ function migrateModuleSchema(Database $database)
         return false;
     if (!addModuleColumn($database, 'smartCARS3_PirepData', 'plannedArrival', 'VARCHAR(4) NULL'))
         return false;
-    // A booked flight's positions are found by its bid; a free flight's (bid 0) by its uuid.
+    // A flight's positions are found by its uuid; those of a call that sends none (smartCARS 3) by its bid.
     if (!addModuleColumn($database, 'smartCARS3_OngoingFlights', 'uuid', 'VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL'))
         return false;
     if (!addModuleIndex($database, 'smartCARS3_OngoingFlights', 'ongoingFlightUuid', 'uuid'))
+        return false;
+    if (!keyOngoingFlightsById($database))
+        return false;
+    if (!addModuleIndex($database, 'smartCARS3_OngoingFlights', 'ongoingFlightBid', 'pilotID, bidID'))
+        return false;
+    if (!addModuleIndex($database, 'smartCARS3_OngoingFlights', 'ongoingFlightTime', 'timestamp'))
         return false;
     // A filing keeps the PIREP ids around it, what it filed, its schedule (phpVMS removes the booking) and the
     // pilot's other bookings phpVMS may remove, for a retry to find its PIREP and put them back.
