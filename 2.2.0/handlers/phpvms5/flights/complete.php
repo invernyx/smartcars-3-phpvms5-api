@@ -310,10 +310,12 @@ function completeBookedFlight(Database $database, array $pilot, $pilotID, array 
         restoreRemovedBids($database, $otherBids, $filing['code'], $filing['flightnum'], $pirepID);
 
         // A flight named by its uuid owns its positions; a bid id can be handed out again and still hold another
-        // flight's kept ones. smartCARS 3 sends no uuid, so its positions stay found by bid.
+        // flight's kept ones. smartCARS 3 sends no uuid, so its positions stay found by bid. An unknown uuid's updates
+        // were stored without one, so it takes only the booking's positions no flight owns.
         $positionsUuid = $flight['isUuidSent'] && $namedRow !== null ? $namedRow['uuid'] : null;
+        $unownedOnlySql = $flight['isUuidSent'] && $namedRow === null ? ' AND uuid IS NULL' : '';
         $locationData = $positionsUuid === null
-            ? fetchAfterFiling($database, 'SELECT heading, latitude, longitude FROM smartCARS3_OngoingFlights WHERE pilotID=? AND bidID=? ORDER BY timestamp DESC, id DESC', array($pilotID, $bidID))
+            ? fetchAfterFiling($database, 'SELECT heading, latitude, longitude FROM smartCARS3_OngoingFlights WHERE pilotID=? AND bidID=?' . $unownedOnlySql . ' ORDER BY timestamp DESC, id DESC', array($pilotID, $bidID))
             : fetchAfterFiling($database, 'SELECT heading, latitude, longitude FROM smartCARS3_OngoingFlights WHERE pilotID=? AND uuid=? ORDER BY timestamp DESC, id DESC', array($pilotID, $positionsUuid));
         if ($locationData === null && $isNewPirep)
             error_log('smartCARS: the locations of ' . ($positionsUuid === null ? 'bid ' . $bidID : 'flight ' . $positionsUuid) . ' could not be read, its positions are kept');
@@ -325,7 +327,7 @@ function completeBookedFlight(Database $database, array $pilot, $pilotID, array 
 
         if (arePositionsStored($database, $pilotID, $pirepID, $isNewPirep, $locationData, $flightData)) {
             if ($positionsUuid === null)
-                runModuleStatement($database, 'DELETE FROM smartCARS3_OngoingFlights WHERE pilotID=? AND bidID=?', array($pilotID, $bidID));
+                runModuleStatement($database, 'DELETE FROM smartCARS3_OngoingFlights WHERE pilotID=? AND bidID=?' . $unownedOnlySql, array($pilotID, $bidID));
             else
                 runModuleStatement($database, 'DELETE FROM smartCARS3_OngoingFlights WHERE pilotID=? AND uuid=?', array($pilotID, $positionsUuid));
         }

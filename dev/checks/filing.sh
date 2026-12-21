@@ -441,6 +441,29 @@ expect_json '[.locationData[].latitude] | map(tostring) | join(",")' 42.2
 [ "$(sql "SELECT COUNT(*) FROM smartCARS3_OngoingFlights WHERE pilotID = 1 AND uuid = '$reused_second_uuid'")" = 0 ] || fail "the second flight's positions were not removed"
 sql "DELETE FROM smartCARS3_OngoingFlights WHERE pilotID = 1 AND bidID = $reused_bid"
 
+check "an unknown uuid on a reused bid does not take another flight's kept positions"
+sql "UPDATE phpvms_pireps SET submitdate = submitdate - INTERVAL 1 DAY"
+unknown_bid=$(book 1 2)
+request POST flights/start "{\"bidID\": $unknown_bid}" "$session"
+unknown_first_uuid=$(printf '%s' "$BODY" | jq -r .trackingID)
+request POST flights/update "$(update_body "$unknown_bid" | jq -c --arg uuid "$unknown_first_uuid" '. + {uuid: $uuid, latitude: 40.1}')" "$session"
+sql "CREATE TRIGGER smartcars_check_refuse_flight_data BEFORE INSERT ON smartCARS3_FlightData FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'refused by the check'"
+request POST flights/complete "$(complete_body "$unknown_bid" | jq -c --arg uuid "$unknown_first_uuid" '. + {uuid: $uuid}')" "$session"
+sql "DROP TRIGGER smartcars_check_refuse_flight_data"
+expect_status 200
+[ "$(sql "SELECT COUNT(*) FROM smartCARS3_OngoingFlights WHERE pilotID = 1 AND uuid = '$unknown_first_uuid'")" = 1 ] || fail "the first flight's positions were not kept, the check cannot run"
+sql "UPDATE phpvms_pireps SET submitdate = submitdate - INTERVAL 1 DAY"
+sql "INSERT INTO phpvms_bids (bidid, pilotid, routeid, dateadded) VALUES ($unknown_bid, 1, 2, NOW())"
+request POST flights/update "$(update_body "$unknown_bid" | jq -c '. + {uuid: "unknownflight", latitude: 42.2}')" "$session"
+request POST flights/complete "$(complete_body "$unknown_bid" | jq -c '. + {uuid: "unknownflight"}')" "$session"
+expect_status 200
+request GET "pireps/details?id=$(printf '%s' "$BODY" | jq -r .pirepID)" "" "$session"
+expect_status 200
+expect_json '[.locationData[].latitude] | map(tostring) | join(",")' 42.2
+[ "$(sql "SELECT COUNT(*) FROM smartCARS3_OngoingFlights WHERE pilotID = 1 AND uuid = '$unknown_first_uuid'")" = 1 ] || fail "the first flight's kept positions were removed"
+[ "$(sql "SELECT COUNT(*) FROM smartCARS3_OngoingFlights WHERE pilotID = 1 AND bidID = $unknown_bid AND uuid IS NULL")" = 0 ] || fail "the unknown uuid's positions were not removed"
+sql "DELETE FROM smartCARS3_OngoingFlights WHERE pilotID = 1 AND bidID = $unknown_bid"
+
 check "a filing by bidID alone reads and removes the booking's positions, as smartCARS 3 sends it"
 sql "UPDATE phpvms_pireps SET submitdate = submitdate - INTERVAL 1 DAY"
 bid_only_positions=$(book 1 2)
