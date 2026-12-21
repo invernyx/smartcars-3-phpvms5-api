@@ -166,6 +166,14 @@ if [ "$(pirep_count 1 200)" != 0 ]; then
     fail "a refused complete filed a PIREP"
 fi
 
+check "a flight time that is not a number is refused"
+request POST flights/complete "$(complete_body "$bid2" | jq -c '.flightTime = "abc"')" "$session"
+expect_status 400
+expect_json .code invalid_request
+if [ "$(pirep_count 1 200)" != 0 ]; then
+    fail "a refused complete filed a PIREP"
+fi
+
 check "flights/cancel for an ongoing flight clears its positions"
 request POST flights/update "$(update_body "$bid2")" "$session"
 request POST flights/cancel "{\"bidID\": $bid2}" "$session"
@@ -369,6 +377,13 @@ for rounding in 0.99333:01:00:00 1.999:02:00:00; do
     stamp=$(sql "SELECT flighttime_stamp FROM phpvms_pireps WHERE pirepid = $(printf '%s' "$BODY" | jq -r .pirepID)")
     [ "$stamp" = "${rounding#*:}" ] || fail "${rounding%%:*} h is filed as $stamp, expected ${rounding#*:}"
 done
+
+check "a flight time sent as a numeric string is filed"
+sql "UPDATE phpvms_pireps SET submitdate = submitdate - INTERVAL 1 DAY"
+string_time_bid=$(book 1 2)
+request POST flights/complete "$(complete_body "$string_time_bid" | jq -c '.flightTime = "1.5"')" "$session"
+expect_status 200
+[ "$(sql "SELECT flighttime_stamp FROM phpvms_pireps WHERE pirepid = $(printf '%s' "$BODY" | jq -r .pirepID)")" = 01:30:00 ] || fail "1.5 h sent as a string is not filed as 1:30"
 
 check "keeps the positions when the flight data cannot be stored"
 sql "UPDATE phpvms_pireps SET submitdate = submitdate - INTERVAL 1 DAY"

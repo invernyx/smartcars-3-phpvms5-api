@@ -97,6 +97,7 @@ function assertData($source, $data)
                         $valid = true;
                     break;
                 case 'float':
+                case 'double':
                     if (is_float($source[$name]))
                         $valid = true;
                     if (is_numeric($source[$name]))
