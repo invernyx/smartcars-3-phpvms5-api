@@ -90,7 +90,7 @@ if ($aircraftFilter !== null && $aircraftFilter !== '') {
     $parameters[':aircraft'] = $aircraftFilter;
 }
 
-$query .= ' ORDER BY p.submitdate DESC LIMIT 100';
+$query .= ' ORDER BY p.submitdate DESC';
 
 $results = $database->fetch($query, $parameters);
 if ($results === null)

@@ -129,6 +129,18 @@ expect_status 200
 expect_json '[.[] | .id | tonumber] | join(",")' 1
 sql 'DELETE FROM phpvms_pireps WHERE pirepid = 3'
 
+check "pireps/search lists every PIREP of the pilot, newest first"
+older_pireps=
+for number in $(seq 1 150); do
+    older_pireps+="${older_pireps:+, }($((1000 + number)), 1, 'VMS', '200', 'KBOS', 'KJFK', '', '', '1', '1.15', '01:15:00', 163, -100, DATE_SUB(NOW(), INTERVAL $number DAY), NOW(), 1, '', 120, 3500, 150, 18, 0, '', 0, 'smartCARS', 0, '')"
+done
+sql "INSERT INTO phpvms_pireps (pirepid, pilotid, code, flightnum, depicao, arricao, route, route_details, aircraft, flighttime, flighttime_stamp, distance, landingrate, submitdate, modifieddate, accepted, log, \`load\`, fuelused, price, pilotpay, expenses, expenselist, revenue, source, exported, rawdata) VALUES $older_pireps"
+request GET pireps/search "" "$pilot1"
+expect_status 200
+expect_json 'length' 151
+expect_json '[.[] | .submitDate] | . == (sort | reverse)' true
+sql 'DELETE FROM phpvms_pireps WHERE pirepid > 1000'
+
 check "pireps/search refuses an invalid status with invalid_request"
 for status in bogus acceptedx; do
     request GET "pireps/search?status=$status" "" "$pilot1"
