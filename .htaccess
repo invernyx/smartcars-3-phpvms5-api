@@ -1,4 +1,19 @@
 RewriteEngine On
-CGIPassAuth On
+<IfModule mod_version.c>
+    <IfVersion >= 2.4.13>
+        CGIPassAuth On
+    </IfVersion>
+</IfModule>
 RewriteRule .* - [e=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+RewriteRule ^[0-9]+\.[0-9]+\.[0-9]+/ - [F]
 RewriteRule ^api/([^/]+) api.php
+
+<Files "smartcars-config.php">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order allow,deny
+        Deny from all
+    </IfModule>
+</Files>

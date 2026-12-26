@@ -1,0 +1,4 @@
+{
+  "payload": "{\"version\":2,\"kind\":\"landing\",\"pilot\":{\"kind\":\"airline\",\"id\":1},\"communityId\":0,\"trackingId\":\"AnTrack00001\",\"level\":\"full\",\"computedAt\":1765500000000,\"analysis\":{\"touchdown\":{\"rateFpm\":-142.666},\"overall\":\"Butter\",\"source\":\"signed\",\"airport\":\"Cura\u00e7ao\",\"flags\":{}}}",
+  "signature": "benxGsEYZtD/MNnRsX5y9/7GXI+WUSW+U+mNHZrvB1eyOLIFzzWZonWbbc9sKOH3FlSEgSri5AOp5Sk97le2GAvnz8Bz9Z91+z1XUQLLy9yUWerG2UIih36EAxwu+6N9DSMgiTBRr9SDkOFe0xSm22aMIYnU1G1giyQQ2HwcORI1aKZlHIVwVdpIJOUV+t4Ng+z34PFIRqplLD3GrSqmbG8pJuh/RwhANempnv6rtiksU6yGjpQRohWZH6H9hv1AnkAWWULc2SnS/0iOPzjxd9EjEgBWha0VFz6sBd8GTS7q5OqGPNvd+hk6Ymdpayl2AmaQ+bVmcBHVu6EAIgAsIwftC/HnK+Mn8aM4LCTVxZkWZoece15MirtOye7MdS961m1LnGn46Z1LjX0lr50wKhisvgsY8M3f+3YJsBwy4twb4mLiOgf9fKsADNoPdms0GIfpqiVe9nIo6tX5zv1D/ur+AK3480+PfIl3p6tOu6CTiLcNJWnt+jzjto+1HpHp"
+}
